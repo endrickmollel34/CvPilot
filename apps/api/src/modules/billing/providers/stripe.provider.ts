@@ -15,6 +15,7 @@ import type {
   CustomerPortalParams,
   WebhookParams,
   InternalBillingEvent,
+  PendingCheckoutSession,
 } from './payment-provider.interface';
 
 @Injectable()
@@ -58,21 +59,26 @@ export class StripePaymentProvider implements PaymentProvider {
       );
     }
 
-    this.stripe = new Stripe(secretKey);
+    this.stripe = new Stripe(secretKey, { timeout: 15000, maxNetworkRetries: 1 });
     this.introPriceId = introPriceId;
     this.productToPriceId = { pro_monthly: monthlyPriceId, pro_annual: annualPriceId };
     this.legacyStudentPriceId = resolveOptionalApiKey(this.config, 'STRIPE_PRICE_STUDENT_MONTHLY');
   }
 
-  async createCheckoutSession(params: CheckoutSessionParams): Promise<{ url: string | null }> {
+  async createCheckoutSession(
+    params: CheckoutSessionParams,
+  ): Promise<{ url: string | null; id: string }> {
     this.ensureConfigured();
 
     const sessionParams: Stripe.Checkout.SessionCreateParams = {
       mode: 'subscription',
-      line_items: this.buildLineItems(params.product),
+      line_items: params.priceIds
+        ? params.priceIds.map((price) => ({ price, quantity: 1 }))
+        : this.buildLineItems(params.product),
       success_url: params.successUrl,
       cancel_url: params.cancelUrl,
       metadata: { internalUserId: params.userId, product: params.product },
+      ...(params.expiresAt && { expires_at: params.expiresAt }),
     };
 
     if (params.product === 'pro_monthly') {
@@ -90,8 +96,64 @@ export class StripePaymentProvider implements PaymentProvider {
       sessionParams.customer = params.providerCustomerId;
     }
 
-    const session = await this.stripe.checkout.sessions.create(sessionParams);
-    return { url: session.url };
+    if (params.idempotencyKey) sessionParams.metadata!['checkoutAttemptId'] = params.idempotencyKey;
+    const session = await this.stripe.checkout.sessions.create(
+      sessionParams,
+      ...(params.idempotencyKey ? [{ idempotencyKey: params.idempotencyKey }] : []),
+    );
+    return { url: session.url, id: session.id };
+  }
+
+  /** Freeze prices along with the URLs/customer so a deploy cannot alter an idempotent retry. */
+  checkoutPriceIds(product: BillingProduct): string[] {
+    this.ensureConfigured();
+    return this.buildLineItems(product).map((item) => item.price!);
+  }
+
+  async findCheckoutSession(
+    params: CheckoutSessionParams,
+    _createdSeconds: number,
+    sessionId: string | null,
+  ): Promise<PendingCheckoutSession | null> {
+    this.ensureConfigured();
+    if (sessionId)
+      return this.describeCheckout(await this.stripe.checkout.sessions.retrieve(sessionId));
+    // Recover a response lost after Stripe committed but before our DB saved the id.
+    // Fully paginate; never treat a truncated list or an API failure as proof of absence.
+    // Do not filter by our local timestamps: clock skew can hide an existing
+    // completed session and incorrectly permit a replacement after expiry.
+    for await (const session of this.stripe.checkout.sessions.list({
+      limit: 100,
+    })) {
+      if (session.metadata?.['checkoutAttemptId'] === params.idempotencyKey) {
+        return this.describeCheckout(session);
+      }
+    }
+    return null;
+  }
+
+  private async describeCheckout(
+    session: Stripe.Checkout.Session,
+  ): Promise<PendingCheckoutSession> {
+    if (
+      session.status !== 'open' &&
+      session.status !== 'complete' &&
+      session.status !== 'expired'
+    ) {
+      throw new ServiceUnavailableException('Checkout status is unavailable. Retry shortly.');
+    }
+    return {
+      id: session.id,
+      url: session.url,
+      status: session.status as PendingCheckoutSession['status'],
+      ...(session.status === 'complete' && {
+        activation:
+          (await this.mapStripeEvent({
+            type: 'checkout.session.completed',
+            data: { object: session },
+          } as Stripe.Event)) ?? undefined,
+      }),
+    };
   }
 
   // pro_annual is a single recurring line item, identical in shape to what
@@ -186,6 +248,7 @@ export class StripePaymentProvider implements PaymentProvider {
           plan: product ? 'pro' : 'free',
           billingProduct: product,
           subscriptionStatus: this.mapStripeStatus(sub.status),
+          cancelAtPeriodEnd: this.resolveCancelAtPeriodEnd(sub, periodEndSeconds),
           ...(periodStartSeconds !== undefined &&
             periodEndSeconds !== undefined && {
               currentPeriodStart: new Date(periodStartSeconds * 1000),
@@ -196,6 +259,7 @@ export class StripePaymentProvider implements PaymentProvider {
           metadata: {
             internalUserId: session.metadata?.['internalUserId'],
             sessionId: session.id,
+            checkoutAttemptId: session.metadata?.['checkoutAttemptId'],
           },
         };
       }

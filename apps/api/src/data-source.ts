@@ -18,6 +18,7 @@ import { PaymentEntity } from './entities/payment.entity';
 import { AuditLogEntity } from './entities/audit-log.entity';
 import { NotificationEntity } from './entities/notification.entity';
 import { TailoringEntity } from './entities/tailoring.entity';
+import { CheckoutAttemptEntity } from './entities/checkout-attempt.entity';
 
 export const AppDataSource = new DataSource({
   type: 'postgres',
@@ -34,6 +35,7 @@ export const AppDataSource = new DataSource({
     AuditLogEntity,
     NotificationEntity,
     TailoringEntity,
+    CheckoutAttemptEntity,
   ],
   migrations: ['dist/migrations/*.js'],
   synchronize: false,

@@ -1,7 +1,7 @@
 import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Logger } from '@nestjs/common';
 import { In } from 'typeorm';
 
 import type { Plan, SubscriptionStatus } from '@cvpilot/shared';
@@ -13,6 +13,7 @@ import { CvEntity } from '../../entities/cv.entity';
 import { UserService } from '../user/user.service';
 import { AuditService } from '../audit/audit.service';
 import { USAGE_ACTIONS } from '../../common/constants/usage-actions';
+import { CheckoutCoordinator } from './checkout-coordinator.service';
 
 const MOCK_USER = { id: 'user-1', clerkId: 'clerk-1' };
 
@@ -37,6 +38,12 @@ describe('BillingService', () => {
   const mockCvRepo = { count: jest.fn() };
   const mockUserService = { findByClerkId: jest.fn() };
   const mockAuditService = { countDistinctEntitiesSince: jest.fn() };
+  const mockAttemptRepo = { findOneBy: jest.fn() };
+  const manager = {
+    query: jest.fn().mockResolvedValue([]),
+    getRepository: (entity: unknown) =>
+      entity === SubscriptionEntity ? mockSubscriptionRepo : mockAttemptRepo,
+  };
   const mockStripeProvider = {
     providerType: 'STRIPE' as const,
     createCheckoutSession: jest.fn(),
@@ -70,6 +77,8 @@ describe('BillingService', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockSubscriptionRepo.findOneBy.mockResolvedValue(null);
+    mockAttemptRepo.findOneBy.mockResolvedValue(null);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -80,6 +89,13 @@ describe('BillingService', () => {
         { provide: UserService, useValue: mockUserService },
         { provide: AuditService, useValue: mockAuditService },
         { provide: StripePaymentProvider, useValue: mockStripeProvider },
+        {
+          provide: CheckoutCoordinator,
+          useValue: {
+            checkout: (params: unknown) => mockStripeProvider.createCheckoutSession(params),
+            withUserLock: (_id: string, work: (m: unknown) => unknown) => work(manager),
+          },
+        },
       ],
     }).compile();
 
@@ -752,6 +768,112 @@ describe('BillingService', () => {
         }),
         { conflictPaths: ['userId'] },
       );
+    });
+
+    it.each(['active', 'trialing', 'past_due', 'incomplete'])(
+      'preserves a different %s subscription and reports conflicting activation',
+      async (status) => {
+        mockSubscriptionRepo.findOneBy.mockResolvedValue({
+          providerSubscriptionId: 'sub_current',
+          status,
+        });
+        const log = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+        try {
+          await expect(
+            fireEvent({
+              type: 'subscription.activated',
+              provider: 'STRIPE',
+              providerCustomerId: 'cus_new',
+              providerSubscriptionId: 'sub_conflicting',
+              metadata: { internalUserId: 'user-1' },
+            }),
+          ).rejects.toThrow(ConflictException);
+          expect(mockSubscriptionRepo.upsert).not.toHaveBeenCalled();
+          expect(log).toHaveBeenCalledWith(expect.stringContaining('BILLING_ACTIVATION_CONFLICT'));
+        } finally {
+          log.mockRestore();
+        }
+      },
+    );
+
+    it('ignores repeated activation of the same subscription, preserving later cancellation/state', async () => {
+      mockSubscriptionRepo.findOneBy.mockResolvedValue({
+        providerSubscriptionId: 'sub_1',
+        status: 'cancelled',
+      });
+      await fireEvent({
+        type: 'subscription.activated',
+        provider: 'STRIPE',
+        providerCustomerId: 'cus_1',
+        providerSubscriptionId: 'sub_1',
+        subscriptionStatus: 'active',
+        metadata: { internalUserId: 'user-1' },
+      });
+      expect(mockSubscriptionRepo.upsert).not.toHaveBeenCalled();
+    });
+
+    it('rejects an old activation even when the current subscription is cancelled', async () => {
+      mockSubscriptionRepo.findOneBy.mockResolvedValue({
+        providerSubscriptionId: 'sub_current',
+        status: 'cancelled',
+      });
+      await expect(
+        fireEvent({
+          type: 'subscription.activated',
+          provider: 'STRIPE',
+          providerCustomerId: 'cus_old',
+          providerSubscriptionId: 'sub_old',
+          metadata: { internalUserId: 'user-1' },
+        }),
+      ).rejects.toThrow(ConflictException);
+      expect(mockSubscriptionRepo.upsert).not.toHaveBeenCalled();
+    });
+
+    it('accepts only the current reserved checkout when replacing a cancelled subscription', async () => {
+      mockSubscriptionRepo.findOneBy.mockResolvedValue({
+        providerSubscriptionId: 'sub_old',
+        status: 'cancelled',
+      });
+      mockAttemptRepo.findOneBy.mockResolvedValue({
+        attemptId: 'attempt_new',
+        sessionId: 'cs_new',
+      });
+      await fireEvent({
+        type: 'subscription.activated',
+        provider: 'STRIPE',
+        providerCustomerId: 'cus_new',
+        providerSubscriptionId: 'sub_new',
+        metadata: {
+          internalUserId: 'user-1',
+          checkoutAttemptId: 'attempt_new',
+          sessionId: 'cs_new',
+        },
+      });
+      expect(mockSubscriptionRepo.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({ providerSubscriptionId: 'sub_new' }),
+        expect.anything(),
+      );
+    });
+
+    it('rejects an activation from a retired checkout attempt before any local subscription exists', async () => {
+      mockAttemptRepo.findOneBy.mockResolvedValue({
+        attemptId: 'attempt_current',
+        sessionId: 'cs_current',
+      });
+      await expect(
+        fireEvent({
+          type: 'subscription.activated',
+          provider: 'STRIPE',
+          providerCustomerId: 'cus_old',
+          providerSubscriptionId: 'sub_old',
+          metadata: {
+            internalUserId: 'user-1',
+            checkoutAttemptId: 'attempt_old',
+            sessionId: 'cs_old',
+          },
+        }),
+      ).rejects.toThrow(ConflictException);
+      expect(mockSubscriptionRepo.upsert).not.toHaveBeenCalled();
     });
 
     // No schema change — billingProduct is stashed in the existing,

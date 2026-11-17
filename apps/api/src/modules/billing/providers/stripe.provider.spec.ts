@@ -10,6 +10,8 @@ import { StripePaymentProvider } from './stripe.provider';
 // its client as a plain callable (no __esModule marker), so a bare jest.fn()
 // constructor mock matches its real shape under esModuleInterop.
 const mockCheckoutSessionsCreate = jest.fn();
+const mockCheckoutSessionsRetrieve = jest.fn();
+const mockCheckoutSessionsList = jest.fn();
 const mockPortalSessionsCreate = jest.fn();
 const mockWebhooksConstructEvent = jest.fn();
 const mockSubscriptionsCancel = jest.fn();
@@ -22,7 +24,13 @@ const mockSubscriptionsRetrieve = jest.fn();
 
 jest.mock('stripe', () =>
   jest.fn().mockImplementation(() => ({
-    checkout: { sessions: { create: (...args: unknown[]) => mockCheckoutSessionsCreate(...args) } },
+    checkout: {
+      sessions: {
+        create: (...args: unknown[]) => mockCheckoutSessionsCreate(...args),
+        retrieve: (...args: unknown[]) => mockCheckoutSessionsRetrieve(...args),
+        list: (...args: unknown[]) => mockCheckoutSessionsList(...args),
+      },
+    },
     billingPortal: {
       sessions: { create: (...args: unknown[]) => mockPortalSessionsCreate(...args) },
     },
@@ -165,6 +173,133 @@ describe('StripePaymentProvider', () => {
   // ─── Normal operation when properly configured ─────────────────────────────
 
   describe('when properly configured', () => {
+    it('sends the frozen prices, expiry, attempt metadata, and stable idempotency key', async () => {
+      const provider = await buildProvider(makeConfig());
+      mockCheckoutSessionsCreate.mockResolvedValue({ id: 'cs_new', url: 'http://checkout' });
+      await provider.createCheckoutSession({
+        ...CHECKOUT_PARAMS,
+        idempotencyKey: 'attempt-1',
+        expiresAt: 1900000000,
+        priceIds: ['price_frozen'],
+      });
+      expect(mockCheckoutSessionsCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          expires_at: 1900000000,
+          line_items: [{ price: 'price_frozen', quantity: 1 }],
+          metadata: expect.objectContaining({ checkoutAttemptId: 'attempt-1' }),
+        }),
+        { idempotencyKey: 'attempt-1' },
+      );
+    });
+
+    it('recovers by attempt metadata across every page of the listing', async () => {
+      const provider = await buildProvider(makeConfig());
+      mockCheckoutSessionsList.mockReturnValue(
+        (async function* () {
+          yield { id: 'cs_other', metadata: { checkoutAttemptId: 'other' } };
+          yield {
+            id: 'cs_recovered',
+            status: 'open',
+            url: 'http://recovered',
+            metadata: { checkoutAttemptId: 'attempt-1' },
+          };
+        })(),
+      );
+      await expect(
+        provider.findCheckoutSession(
+          { ...CHECKOUT_PARAMS, idempotencyKey: 'attempt-1', expiresAt: 200 },
+          100,
+          null,
+        ),
+      ).resolves.toEqual({ id: 'cs_recovered', status: 'open', url: 'http://recovered' });
+      expect(mockCheckoutSessionsList).toHaveBeenCalledWith({
+        limit: 100,
+      });
+    });
+
+    it('propagates a failed recovery listing instead of reporting no session', async () => {
+      const provider = await buildProvider(makeConfig());
+      mockCheckoutSessionsList.mockReturnValue(
+        (async function* () {
+          yield { metadata: { checkoutAttemptId: 'another-attempt' } };
+          throw new Error('Stripe unavailable');
+        })(),
+      );
+      await expect(provider.findCheckoutSession(CHECKOUT_PARAMS, 100, null)).rejects.toThrow(
+        'Stripe unavailable',
+      );
+    });
+
+    it('recovers a lost response when Stripe created the session before the application clock timestamp', async () => {
+      const provider = await buildProvider(makeConfig());
+      mockCheckoutSessionsList.mockImplementation((query: { created?: { gte: number } }) =>
+        (async function* () {
+          const stripeCreatedSeconds = 99;
+          if (!query.created || stripeCreatedSeconds >= query.created.gte) {
+            yield {
+              id: 'cs_clock_skew',
+              created: stripeCreatedSeconds,
+              status: 'open',
+              url: 'http://recovered',
+              metadata: { checkoutAttemptId: 'attempt-skew' },
+            };
+          }
+        })(),
+      );
+      await expect(
+        provider.findCheckoutSession(
+          { ...CHECKOUT_PARAMS, idempotencyKey: 'attempt-skew', expiresAt: 3700 },
+          100,
+          null,
+        ),
+      ).resolves.toEqual({ id: 'cs_clock_skew', status: 'open', url: 'http://recovered' });
+    });
+
+    it('retrieves an expired session by id', async () => {
+      const provider = await buildProvider(makeConfig());
+      mockCheckoutSessionsRetrieve.mockResolvedValue({
+        id: 'cs_expired',
+        status: 'expired',
+        url: null,
+      });
+      await expect(
+        provider.findCheckoutSession(CHECKOUT_PARAMS, 100, 'cs_expired'),
+      ).resolves.toEqual({ id: 'cs_expired', status: 'expired', url: null });
+      expect(mockCheckoutSessionsRetrieve).toHaveBeenCalledWith('cs_expired');
+    });
+
+    it('reconciles completed sessions using live subscription state and the original attempt identity', async () => {
+      const provider = await buildProvider(makeConfig());
+      mockCheckoutSessionsRetrieve.mockResolvedValue({
+        id: 'cs_complete',
+        mode: 'subscription',
+        status: 'complete',
+        url: null,
+        customer: 'cus_1',
+        subscription: 'sub_1',
+        metadata: {
+          internalUserId: 'user-1',
+          product: 'pro_monthly',
+          checkoutAttemptId: 'attempt-1',
+        },
+      });
+      mockSubscriptionsRetrieve.mockResolvedValue(
+        liveSubscription({ status: 'trialing', cancel_at_period_end: true }),
+      );
+      const result = await provider.findCheckoutSession(CHECKOUT_PARAMS, 100, 'cs_complete');
+      expect(result?.activation).toEqual(
+        expect.objectContaining({
+          providerSubscriptionId: 'sub_1',
+          subscriptionStatus: 'trialing',
+          cancelAtPeriodEnd: true,
+          metadata: {
+            internalUserId: 'user-1',
+            sessionId: 'cs_complete',
+            checkoutAttemptId: 'attempt-1',
+          },
+        }),
+      );
+    });
     it('creates a Pro Monthly checkout session with the one-time intro price + recurring price, and a 7-day trial', async () => {
       const provider = await buildProvider(makeConfig());
       mockCheckoutSessionsCreate.mockResolvedValue({

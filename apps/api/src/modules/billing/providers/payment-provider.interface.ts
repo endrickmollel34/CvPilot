@@ -17,6 +17,17 @@ export interface CheckoutSessionParams {
   currency: Currency;
   successUrl: string;
   cancelUrl: string;
+  /** Persisted for the lifetime of an attempt: retries must send identical parameters. */
+  idempotencyKey?: string;
+  expiresAt?: number;
+  priceIds?: string[];
+}
+
+export interface PendingCheckoutSession {
+  id: string;
+  url: string | null;
+  status: 'open' | 'complete' | 'expired';
+  activation?: InternalBillingEvent;
 }
 
 export interface CustomerPortalParams {

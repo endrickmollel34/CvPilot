@@ -4,9 +4,10 @@ import {
   BadRequestException,
   ForbiddenException,
   NotFoundException,
+  ConflictException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { type Repository, In } from 'typeorm';
+import { type Repository, type EntityManager, In } from 'typeorm';
 
 import type {
   Plan,
@@ -26,6 +27,8 @@ import { UserService } from '../user/user.service';
 import { AuditService } from '../audit/audit.service';
 import { StripePaymentProvider } from './providers/stripe.provider';
 import type { PaymentProvider, InternalBillingEvent } from './providers/payment-provider.interface';
+import { CheckoutCoordinator } from './checkout-coordinator.service';
+import { CheckoutAttemptEntity } from '../../entities/checkout-attempt.entity';
 
 @Injectable()
 export class BillingService {
@@ -42,6 +45,7 @@ export class BillingService {
     private readonly userService: UserService,
     private readonly auditService: AuditService,
     stripeProvider: StripePaymentProvider,
+    private readonly checkoutCoordinator: CheckoutCoordinator,
   ) {
     this.providers.set('STRIPE', stripeProvider);
   }
@@ -51,7 +55,7 @@ export class BillingService {
     product: BillingProduct,
     providerType: PaymentProviderType = 'STRIPE',
   ): Promise<{ url: string | null }> {
-    const provider = this.getProvider(providerType);
+    this.getProvider(providerType);
     const user = await this.userService.findByClerkId(clerkId);
     const sub = await this.subscriptionRepo.findOneBy({ userId: user.id });
 
@@ -66,14 +70,17 @@ export class BillingService {
       );
     }
 
-    return provider.createCheckoutSession({
-      userId: user.id,
-      providerCustomerId: sub?.providerCustomerId,
-      product,
-      currency: 'GBP',
-      successUrl: `${process.env['FRONTEND_URL'] ?? ''}/dashboard?checkout=success`,
-      cancelUrl: `${process.env['FRONTEND_URL'] ?? ''}/dashboard?checkout=cancelled`,
-    });
+    return this.checkoutCoordinator.checkout(
+      {
+        userId: user.id,
+        providerCustomerId: sub?.providerCustomerId,
+        product,
+        currency: 'GBP',
+        successUrl: `${process.env['FRONTEND_URL'] ?? ''}/dashboard?checkout=success`,
+        cancelUrl: `${process.env['FRONTEND_URL'] ?? ''}/dashboard?checkout=cancelled`,
+      },
+      (event, manager) => this.persistSubscriptionActivation(event, manager),
+    );
   }
 
   async createPortalSession(
@@ -273,12 +280,49 @@ export class BillingService {
 
   private async onSubscriptionActivated(event: InternalBillingEvent): Promise<void> {
     const userId = event.metadata?.['internalUserId'] as string | undefined;
-    if (!userId || !event.providerCustomerId) {
-      this.logger.warn('subscription.activated missing userId or providerCustomerId', event);
+    if (!userId || !event.providerCustomerId || !event.providerSubscriptionId) {
+      this.logger.warn('subscription.activated missing identity fields');
       return;
     }
+    await this.checkoutCoordinator.withUserLock(userId, (manager) =>
+      this.persistSubscriptionActivation(event, manager),
+    );
+  }
 
-    await this.subscriptionRepo.upsert(
+  private async persistSubscriptionActivation(
+    event: InternalBillingEvent,
+    manager: EntityManager,
+  ): Promise<void> {
+    const userId = event.metadata?.['internalUserId'] as string | undefined;
+    if (!userId || !event.providerCustomerId || !event.providerSubscriptionId) {
+      return;
+    }
+    // Update/cancellation handlers match the subscription id atomically. Lock the
+    // existing row too so their writes cannot slip between this check and upsert.
+    await manager.query('SELECT id FROM subscriptions WHERE user_id = $1 FOR UPDATE', [userId]);
+    const repo = manager.getRepository(SubscriptionEntity);
+    const existing = await repo.findOneBy({ userId });
+    // A replay must not reset cancellation flags, period dates, or terminal state.
+    if (existing?.providerSubscriptionId === event.providerSubscriptionId) return;
+    const attempt = await manager.getRepository(CheckoutAttemptEntity).findOneBy({ userId });
+    const matchesAttempt =
+      !!attempt &&
+      event.metadata?.['checkoutAttemptId'] === attempt.attemptId &&
+      (!attempt.sessionId || event.metadata?.['sessionId'] === attempt.sessionId);
+    if (
+      (existing && existing.status !== 'cancelled') ||
+      (existing && !matchesAttempt) ||
+      (attempt && !matchesAttempt)
+    ) {
+      this.logger.error(
+        `BILLING_ACTIVATION_CONFLICT user=${userId} existing=${existing?.providerSubscriptionId ?? 'none'} incoming=${event.providerSubscriptionId}. Existing subscription preserved; manual review required. No cancellation or refund attempted.`,
+      );
+      throw new ConflictException(
+        'Subscription activation conflict. Existing subscription preserved; contact support for manual billing review.',
+      );
+    }
+
+    await repo.upsert(
       {
         userId,
         provider: event.provider,
@@ -288,6 +332,7 @@ export class BillingService {
         status: event.subscriptionStatus ?? 'active',
         paymentMethod: event.paymentMethod,
         billingCycle: 'recurring',
+        cancelAtPeriodEnd: event.cancelAtPeriodEnd ?? false,
         // Unconditional — a brand-new checkout's activation must fully
         // replace any older subscription's period dates, not just add to
         // them. Conditionally including these (skip if the event happens
