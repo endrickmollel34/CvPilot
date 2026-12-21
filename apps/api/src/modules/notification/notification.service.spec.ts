@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 
 import { NotificationService } from './notification.service';
+import { ContactService } from '../contact/contact.service';
 
 // resend is a real HTTP client constructed directly in NotificationService's
 // constructor — mocked here so tests never make network calls.
@@ -41,24 +42,53 @@ describe('NotificationService', () => {
     expect(() => buildService('re_placeholder_dev_only')).not.toThrow();
   });
 
-  it('skips sending and never calls Resend when RESEND_API_KEY is unset', async () => {
+  it('rejects without calling Resend when RESEND_API_KEY is unset', async () => {
     const service = buildService(undefined);
 
     await expect(
       service.sendTransactional('user@example.com', 'Subject', '<p>Body</p>'),
-    ).resolves.toBeUndefined();
+    ).rejects.toThrow('Email delivery is not configured');
 
     expect(mockSend).not.toHaveBeenCalled();
   });
 
-  it('skips sending and never calls Resend when RESEND_API_KEY is a placeholder', async () => {
+  it('rejects without calling Resend when RESEND_API_KEY is a placeholder', async () => {
     const service = buildService('re_placeholder_dev_only');
 
     await expect(
       service.sendTransactional('user@example.com', 'Subject', '<p>Body</p>'),
-    ).resolves.toBeUndefined();
+    ).rejects.toThrow('Email delivery is not configured');
 
     expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['missing key', undefined, undefined],
+    ['provider rejection', 're_test', { data: null, error: { message: 'private detail' } }],
+    ['missing receipt', 're_test', { data: null, error: null }],
+    ['blank receipt', 're_test', { data: { id: ' ' }, error: null }],
+    ['accepted', 're_test', { data: { id: 'receipt' }, error: null }],
+  ] as const)('contact submission with %s', async (scenario, key, result) => {
+    const contact = new ContactService(
+      buildService(key),
+      new ConfigService({ CONTACT_RECIPIENT_EMAIL: 'support@example.invalid' }),
+    );
+    mockSend.mockResolvedValue(result);
+    const submission = contact.submit({
+      name: 'Example Visitor',
+      email: 'visitor@example.invalid',
+      category: 'general',
+      message: 'Please help with my CV.',
+    });
+    if (scenario === 'accepted') {
+      await expect(submission).resolves.toBeUndefined();
+    } else {
+      await expect(submission).rejects.toMatchObject({
+        status: 503,
+        message: 'We could not send your message right now. Please try again later.',
+      });
+    }
+    expect(mockSend).toHaveBeenCalledTimes(key ? 1 : 0);
   });
 
   it('sends via Resend when a real key is configured', async () => {

@@ -1,3 +1,4 @@
+import { monitoringPrivacy } from '@cvpilot/shared';
 // Browser-side Sentry init (RABBIT_NOTEBOOK.md — minimal, errors-only
 // production monitoring). @sentry/nextjs's webpack plugin auto-injects an
 // import of this exact file into the client bundle — see its own
@@ -18,7 +19,7 @@ if (dsn) {
     // Session Replay explicitly stays out of this pass — no
     // Sentry.replayIntegration() added, so no replay recording/upload
     // capability exists in this bundle at all.
-    sendDefaultPii: false,
+    dataCollection: monitoringPrivacy(),
     beforeSend: scrubSentryEvent,
   });
 } else {

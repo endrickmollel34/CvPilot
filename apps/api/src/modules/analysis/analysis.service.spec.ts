@@ -77,7 +77,7 @@ describe('AnalysisService — history relation loading', () => {
       expect(mockAnalysisRepo.find).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { userId: 'user-1' },
-          relations: ['atsReport', 'cv'],
+          relations: { atsReport: true, cv: true },
         }),
       );
     });
@@ -111,7 +111,7 @@ describe('AnalysisService — history relation loading', () => {
 
       expect(mockAnalysisRepo.findOne).toHaveBeenCalledWith({
         where: { id: 'an-1', userId: 'user-1' },
-        relations: ['atsReport', 'cv'],
+        relations: { atsReport: true, cv: true },
       });
     });
 
@@ -138,7 +138,7 @@ describe('AnalysisService — history relation loading', () => {
 
       expect(mockAnalysisRepo.findOne).toHaveBeenCalledWith({
         where: { id: 'an-1', userId: 'user-1' },
-        relations: ['atsReport', 'cv'],
+        relations: { atsReport: true, cv: true },
       });
       expect(mockAnalysisRepo.delete).toHaveBeenCalledWith('an-1');
     });

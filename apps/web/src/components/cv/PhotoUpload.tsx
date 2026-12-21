@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import type { GetToken } from '@/lib/authFetch';
+import { photoUploadError } from './builderErrors';
 import {
   getPhotoUploadUrl,
   confirmPhotoUpload,
@@ -86,8 +87,8 @@ export function PhotoUpload({ cvId, getToken, hasPhoto, onChange }: Props) {
       await confirmPhotoUpload(getToken, cvId, r2ObjectKey, file.size, file.type);
       setStatus('idle');
       onChange(true);
-    } catch {
-      setError('Photo upload failed. Please try again.');
+    } catch (error) {
+      setError(photoUploadError(error));
       setStatus('error');
     }
   }

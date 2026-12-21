@@ -22,7 +22,7 @@ export function useAutosaveControls<T>(
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestValue = useRef(value);
   const latestSaveFn = useRef(saveFn);
-  const isMountedRef = useRef(false);
+  const initial = useRef<{ value: T } | 'edited' | null>(null);
   const revisionRef = useRef(0);
   const queueRef = useRef<ReturnType<typeof createAutosaveQueue> | null>(null);
   if (!queueRef.current) queueRef.current = createAutosaveQueue();
@@ -62,11 +62,14 @@ export function useAutosaveControls<T>(
   useEffect(() => {
     if (!enabled) return;
 
-    // Skip the initial render — the value hasn't changed yet, just mounted.
-    if (!isMountedRef.current) {
-      isMountedRef.current = true;
+    // Strict Mode can replay the first effect. Only a change to the loaded
+    // value starts autosave. After that, reverting to the original is an edit.
+    if (!initial.current) {
+      initial.current = { value };
       return;
     }
+    if (initial.current !== 'edited' && Object.is(initial.current.value, value)) return;
+    initial.current = 'edited';
 
     setState('unsaved');
     if (timerRef.current) clearTimeout(timerRef.current);

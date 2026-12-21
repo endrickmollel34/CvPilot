@@ -109,7 +109,9 @@ export class TailoringService {
       // one: EXACT is still a fully "allowed" evidence level.
       const grounded: TailoringSuggestion[] = [];
       let noOpCount = 0;
-      for (const s of raw) {
+      for (const candidate of raw) {
+        const s = applicableSuggestion(candidate, masterCv.content);
+        if (!s) continue;
         const verdict = classifySuggestionGrounding(s, masterCv.content);
         if (!verdict.allowed) continue;
         if (verdict.level === 'EXACT') {
@@ -131,6 +133,10 @@ export class TailoringService {
         );
       }
 
+      if (!grounded.length) {
+        const fallback = evidenceSummary(masterCv.content, tailoring.jobDescription);
+        if (fallback) grounded.push(fallback);
+      }
       const suggestions = sortSuggestions(grounded);
 
       this.logger.log(
@@ -176,7 +182,7 @@ export class TailoringService {
       where: { id: tailoringId, userId: user.id },
       // LEFT JOINs — resolve to undefined rather than excluding the row if
       // either CV has since been (soft-)deleted.
-      relations: ['masterCv', 'tailoredCv'],
+      relations: { masterCv: true, tailoredCv: true },
     });
     if (!tailoring) throw new NotFoundException(`Tailoring ${tailoringId} not found`);
     return tailoring;
@@ -199,7 +205,7 @@ export class TailoringService {
       where: { userId: user.id },
       // Single query with two LEFT JOINs — avoids N+1 lookups for the
       // history list, same pattern as AnalysisService/CoverLetterService.
-      relations: ['masterCv', 'tailoredCv'],
+      relations: { masterCv: true, tailoredCv: true },
       order: { createdAt: 'DESC' },
     });
   }
@@ -311,8 +317,49 @@ function sortSuggestions(suggestions: TailoringSuggestion[]): TailoringSuggestio
   });
 }
 
+function stripBullet(value: string): string {
+  return value.trim().replace(/^(?:[•▪◦]\s*|[-*]\s+)/, '');
+}
+
+function locateBullet(s: TailoringSuggestion, cv: CvContent) {
+  const normalize = (v: string) => v.trim().replace(/\s+/g, ' ');
+  const original = normalize(stripBullet(s.originalContent));
+  if (!original) return undefined;
+  const matches = cv.workExperience.flatMap((entry) => {
+    if (
+      s.field &&
+      normalize(s.field).toLowerCase() !==
+        normalize(entry.company + ' | ' + entry.title).toLowerCase()
+    )
+      return [];
+    return entry.bullets.flatMap((bullet, index) =>
+      normalize(stripBullet(bullet)) === original ? [{ entry, index, bullet }] : [],
+    );
+  });
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+export function applicableSuggestion(
+  s: TailoringSuggestion,
+  cv: CvContent,
+): TailoringSuggestion | undefined {
+  if (s.section === 'education' || s.section === 'certifications') return undefined;
+  if (s.section !== 'workExperience') return s;
+  const match = locateBullet(s, cv);
+  const proposed = stripBullet(s.suggestedContent);
+  if (!match || !proposed) return undefined;
+  // Changing only the connector before a tool adds no evidence or emphasis.
+  const comparable = (value: string) =>
+    stripBullet(value)
+      .toLowerCase()
+      .replace(/\b(?:on|using|with) (an? |the )/g, 'using $1')
+      .replace(/[.!]$/, '');
+  if (comparable(match.bullet) === comparable(proposed)) return undefined;
+  return { ...s, originalContent: match.bullet, suggestedContent: proposed };
+}
+
 // Applies accepted decisions to a deep clone of the master CvContent.
-function applyDecisions(
+export function applyDecisions(
   masterContent: CvContent,
   suggestions: TailoringSuggestion[],
   decisions: TailoringDecision[],
@@ -333,15 +380,12 @@ function applyDecisions(
         break;
 
       case 'workExperience': {
-        const original = suggestion.originalContent;
-        if (!original) break;
-        for (const entry of content.workExperience) {
-          const idx = entry.bullets.findIndex((b) => b === original);
-          if (idx !== -1) {
-            entry.bullets[idx] = text;
-            break;
-          }
-        }
+        const match = locateBullet(suggestion, content);
+        if (!match)
+          throw new UnprocessableEntityException(
+            'The original work entry is missing or ambiguous. Review your CV before applying this change.',
+          );
+        match.entry.bullets[match.index] = stripBullet(text);
         break;
       }
 
@@ -375,9 +419,56 @@ function applyDecisions(
         }
         break;
 
-      // education and certifications: complex matching — skip for MVP
+      case 'education':
+      case 'certifications':
+        throw new UnprocessableEntityException(
+          'Education and certification edits must be made in the CV editor.',
+        );
     }
   }
 
   return content;
+}
+
+/** Offer an optional summary anchored to a real role and a named skill shared with the vacancy. */
+export function evidenceSummary(cv: CvContent, job: string): TailoringSuggestion | undefined {
+  const tokens = (s: string) =>
+    ' ' +
+    s
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}+#.]+/gu, ' ')
+      .replace(/\.(?= |$)/g, '')
+      .trim() +
+    ' ';
+  const vacancy = tokens(job);
+  const skills = cv.skills
+    .map((s) => tokens(s.name))
+    .filter((s) => s.trim() && vacancy.includes(s));
+  const originalContent = cv.summary ?? '';
+  let best = 0;
+  let result: TailoringSuggestion | undefined;
+  for (const role of cv.workExperience) {
+    if (!role.title || !role.company) continue;
+    for (const bullet of role.bullets) {
+      const text = tokens(bullet);
+      const score = skills.filter((skill) => text.includes(skill)).length;
+      if (score <= best || tokens(originalContent).includes(text)) continue;
+      const suggestedContent = role.title + ' at ' + role.company + ': ' + bullet;
+      if (suggestedContent.length > 500) continue;
+      const suggestion: TailoringSuggestion = {
+        id: randomUUID(),
+        section: 'summary',
+        originalContent,
+        suggestedContent,
+        reason:
+          'Highlight an example from your work history that uses a skill requested in this vacancy.',
+        priority: 'MEDIUM',
+      };
+      const verdict = classifySuggestionGrounding(suggestion, cv);
+      if (!verdict.allowed || verdict.level === 'EXACT') continue;
+      best = score;
+      result = suggestion;
+    }
+  }
+  return result;
 }

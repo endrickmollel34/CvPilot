@@ -50,8 +50,8 @@ export class HealthController {
 
   private async checkRedis(): Promise<boolean> {
     try {
-      const client = await this.queue.client;
-      // bullmq types `queue.client` as its own minimal IRedisClient
+      const client = await this.queue.backend.client;
+      // bullmq types `queue.backend.client` as its own minimal IRedisClient
       // interface, which omits `ping` even though the runtime value is a
       // real ioredis client — narrow cast to reach the actual command.
       await (client as unknown as { ping(): Promise<string> }).ping();

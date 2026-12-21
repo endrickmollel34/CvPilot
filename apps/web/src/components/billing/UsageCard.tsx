@@ -52,9 +52,10 @@ interface PlanUsageCardProps {
   // 'error' mirrors BillingSummary's convention — a transient fetch failure
   // is kept distinct from "no data" so it's never mistaken for zero usage.
   usage: UsageSummary | 'error';
+  awaitingCancellation?: boolean;
 }
 
-export function PlanUsageCard({ usage }: PlanUsageCardProps) {
+export function PlanUsageCard({ usage, awaitingCancellation }: PlanUsageCardProps) {
   if (usage === 'error') return null;
 
   const { analyses, coverLetters, tailorings, builderCvs } = usage.usage;
@@ -64,7 +65,7 @@ export function PlanUsageCard({ usage }: PlanUsageCardProps) {
     <section className="mb-8 rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
       <div className="mb-1 flex items-center justify-between">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-400">Plan usage</h2>
-        {atAnyLimit && (
+        {atAnyLimit && !awaitingCancellation && (
           <Link href="/#pricing" className="text-xs font-medium text-indigo-600 hover:underline">
             Upgrade
           </Link>

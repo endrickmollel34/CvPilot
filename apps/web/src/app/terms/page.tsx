@@ -5,10 +5,10 @@ import { LegalPageLayout } from '@/components/legal/LegalPageLayout';
 export const metadata: Metadata = {
   title: 'Terms of Service — CVPilot',
   description:
-    'The terms that govern your use of CVPilot, including accounts, subscriptions, AI-generated content, and acceptable use.',
+    'CVPilot terms for accounts, euro subscriptions, planned prepaid passes in Tanzania, AI-generated content and acceptable use.',
 };
 
-const LAST_UPDATED = '4 September 2026';
+const LAST_UPDATED = '17 December 2026';
 
 export default function TermsPage() {
   return (
@@ -97,11 +97,9 @@ export default function TermsPage() {
       </section>
 
       <section>
-        <h2>6. Subscriptions and billing</h2>
-        <p>
-          Paid Pro access is billed on a recurring subscription basis through our payment processor,
-          Stripe, offered in two forms:
-        </p>
+        <h2>6. Payments and Pro access</h2>
+        <h3 className="mt-4">Recurring subscriptions in euros</h3>
+        <p>Stripe processes payments for our two recurring subscriptions.</p>
         <ul>
           <li>
             <strong>7-Day Pro Access.</strong> You pay €2.99 upfront for 7 days of full Pro access.{' '}
@@ -132,9 +130,33 @@ export default function TermsPage() {
         </p>
         <p>
           You can manage or cancel your subscription at any time through the billing portal
-          available in your account. We do not currently offer prorated refunds for partial billing
-          periods, except where required by law; the €2.99 7-Day Pro Access introductory charge is
-          likewise non-refundable except where required by law.
+          available in your account. Unless required by law, we do not offer prorated refunds for
+          partial subscription periods or refunds of the €2.99 introductory charge.
+        </p>
+        <h3 id="tanzania-prepaid" className="mt-6 scroll-mt-24">
+          Planned prepaid passes in Tanzania
+        </h3>
+        <p>
+          <strong>Mobile money checkout is not yet available.</strong> We plan to offer 7 days of
+          Pro for TZS 2,000 or 30 days for TZS 5,000. Each pass would require one payment and would
+          never renew automatically.
+        </p>
+        <p>
+          Access would start when we confirm payment. At the end of the pass, Free plan limits would
+          apply again and your saved CVs would remain available. You could then choose whether to
+          buy another pass.
+        </p>
+        <p>
+          If a wallet payment shows as pending, check its status before paying again. If your wallet
+          shows a debit but Pro access is missing, use our <a href="/contact">contact form</a>,
+          choose Billing and include the transaction reference. Never share your wallet PIN or a
+          verification code.
+        </p>
+        <p>
+          A confirmed full refund or reversal would end the access granted by that payment. We would
+          review partial refunds individually. We will publish the applicable fees, refund
+          conditions and <a href="/privacy#tanzania-prepaid">payment privacy details</a> before
+          enabling checkout.
         </p>
       </section>
 

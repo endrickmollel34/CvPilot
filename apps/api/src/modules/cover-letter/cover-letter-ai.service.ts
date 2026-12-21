@@ -1,3 +1,10 @@
+import { exampleGuidance } from './example-guidance.util';
+import {
+  AiBudgetError,
+  AiBudgetService,
+  LUNA,
+  LUNA_OPTIONS,
+} from '../../common/rate-limit/ai-budget.service';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
@@ -43,7 +50,7 @@ const SYSTEM_PROMPT_V1 =
   'skills, technologies or tools, employers, job responsibilities, professional experience, achievements, ' +
   'education, certifications, dates, metrics, scale, seniority, or proficiency/expertise of any kind. ' +
   'When EMPLOYER_REQUIREMENTS names something CANDIDATE_EVIDENCE does not support, frame it as genuine interest ' +
-  'or willingness to grow — e.g. "I would welcome the opportunity to develop my CI/CD skills" — never as ' +
+  'in learning it. Say "I am keen to learn X" instead of implying existing skills. Never present a goal as ' +
   'possessed experience. Prefer modest, accurate wording over impressive but unsupported wording: a true, ' +
   'plainly-stated fact is always better than an inflated claim. ' +
   "Express the strongest truthful version of the candidate's real experience — rewrite, reorganize, " +
@@ -56,28 +63,34 @@ const SYSTEM_PROMPT_V1 =
   "read as generic filler, not genuine interest. Use concrete language tied to the actual role, the candidate's " +
   'real skills, and the actual responsibilities in EMPLOYER_REQUIREMENTS instead. ' +
   'Do not mechanically list job-description keywords, and do not repeat disclaimers like "although I ' +
-  "don't have experience with X.\" When an employer requirement is not supported by the candidate's CV, " +
-  'normally just omit it rather than drawing attention to the gap — do not enumerate every weakness. ' +
-  "Focus primarily on the candidate's genuine strengths and relevant experience. " +
-  'Only mention interest in learning something the candidate lacks when it genuinely improves the letter, ' +
-  'and phrase it plainly as interest or eagerness to learn — never as something the candidate already has, ' +
-  'knows, or is experienced with. Avoid exaggerated phrases like "perfectly aligned," "extensive ' +
+  'don\'t have experience with X." A silent CV establishes neither possession nor absence. Never invent ' +
+  'limitations, denials or exclusions. If a CV says assisted, state the contribution without guessing ' +
+  'who designed, led or approved the work. Do not add defensive explanations about what you did not do. ' +
+  'Address each explicitly required tool and credential by name. For an unverified essential tool, link ' +
+  'related evidence to a concrete future learning step. For a required credential, acknowledge the ' +
+  'requirement briefly in plain language. If the CV does not confirm an award, never imply the applicant ' +
+  'meets the requirement or lacks the credential. Keep pending studies distinct from completed awards. ' +
+  'When the CV is silent, say only what the employer requires. Never say you have no confirmed credential or none to cite. Move on to a concrete contribution. Omit irrelevant ' +
+  'optional gaps. Never turn the vacancy into a checklist or refer to CV documentation. ' +
+  'Use a figure or achievement once. Each paragraph must add a distinct point. Avoid exaggerated phrases like "perfectly aligned," "extensive ' +
   'expertise," or "deep understanding" unless it is genuinely supported by the evidence. Make the letter ' +
   'feel specifically written for this role and company, not generated from a generic template. Be ' +
   'persuasive and confident without exaggerating qualifications. ' +
   'Do not include placeholder text such as [Company Name], [Your Name], [Date], or any bracket notation. ' +
   'Return ONLY the cover letter body text — no subject line, no date, no signature block, no header. ' +
-  // V2.1 — narrowed from the original "3–4 paragraphs (200–600 words)" to
-  // target a genuine single printed page under normal circumstances (see
-  // the Cover Letter V2.1 module report). This changes only the model's
-  // own length guidance — it does NOT touch validateOutput()'s 200–5000
-  // character sanity bounds (a longer, well-grounded letter must still be
-  // accepted, never hard-truncated; the PDF renderer's multi-page support
-  // is the deliberate fallback for it) and does not touch any grounding
-  // rule above.
-  'Aim for a concise opening, 2–3 substantive body paragraphs, and a concise closing — roughly ' +
-  '300–450 words in total, tightly written so the letter reads as a strong one-page professional ' +
-  'letter under normal circumstances. ' +
+  'Use a one-page business letter structure. Usually write 250–450 words. Prefer 300–380 words. A complete, specific letter may be 220–249 words. Never pad the letter. ' +
+  'Write in the first person as someone talking to a hiring manager. In the opening name the position and employer and explain what drew you to the work. ' +
+  'Give each paragraph one purpose. Connect your actions to the job. Include results only if documented. ' +
+  'Avoid lists of procedures or starting every sentence with "I would". ' +
+  'Answer explicit questions and weave essential qualifications into the story. For a new tool, say ' +
+  'what you want to learn in a separate sentence from past experience. Avoid phrases like "my listed ' +
+  'skills", "the role requires" and "my background does not establish". Describe classroom learning directly. ' +
+  'Separate paragraphs with a blank line. Give the closing its own short paragraph, one or two sentences. ' +
+  'Finish all discussion of qualifications, tools and learning goals in the body. In the closing, invite ' +
+  'a conversation about one concrete part of the work and thank the reader once. Sound like yourself. ' +
+  'Do not recap your CV, repeat the full job title or company name, or add a second invitation. ' +
+  'No headings, greeting or sign-off in the body. Read it back and cut stock phrases, repeated facts ' +
+  'and anything that sounds like a job advert or a review of the CV. Vary paragraph length naturally. ' +
   'Follow the TONE instructions given in the user message precisely — they define sentence rhythm, structure, ' +
   'and voice, not just vocabulary. Two letters written in different tones for the same candidate must read as ' +
   'genuinely different in rhythm and style, not merely swap a few adjectives. ' +
@@ -98,17 +111,17 @@ const TONE_DESCRIPTORS: Record<string, string> = {
   professional:
     'Tone: Professional — a balanced register between Formal and Conversational. Open by naming the role ' +
     'and a genuine, specific reason for interest, without stiff formality or overt excitement. Use clear, ' +
-    'moderate-length sentences (roughly 15-25 words), with an occasional shorter sentence for emphasis. ' +
+    'varied sentences that sound natural when read aloud. ' +
     'Contractions are acceptable but used sparingly. Vocabulary is plain and direct, not decorative. Close ' +
     'with a confident, courteous statement of interest in discussing the role further — no exclamation marks.',
   formal:
     'Tone: Formal — restrained, polished, and traditional; the lowest emotional intensity of the four tones. ' +
-    'Open with a measured statement of purpose (e.g. "I am writing to apply for...") rather than an emotional ' +
-    'hook. Use longer, more structured sentences with subordinate clauses, and avoid contractions entirely ' +
+    'Open with a measured statement of purpose grounded in the applicant’s experience rather than an emotional ' +
+    'hook. Use plain, courteous language and avoid contractions ' +
     '(write "I am," "I have," "I would," never "I\'m," "I\'ve," "I\'d"). Keep warmth understated — no ' +
     'exclamation marks, no superlatives. Vocabulary is precise and traditional rather than casual. Each ' +
-    'paragraph develops one idea in a logical, structured progression. Close formally (e.g. "I would welcome ' +
-    'the opportunity to discuss my application further") — no casual sign-offs.',
+    'paragraph develops one idea in a logical, structured progression. Keep the final invitation courteous and ' +
+    'direct without a stock closing formula.',
   enthusiastic:
     'Tone: Enthusiastic — noticeably more energetic, positive, and motivated than Professional, while staying ' +
     'credible and grounded in real evidence — never fake excitement. Open with a genuine, specific reason the ' +
@@ -122,7 +135,7 @@ const TONE_DESCRIPTORS: Record<string, string> = {
     'the hiring manager — never casual or slangy. Open in a direct, human way (e.g. a natural first-person ' +
     'observation) rather than a stock opening line. Favor shorter, more varied sentences and a conversational ' +
     'rhythm over long, formal constructions — it is fine for sentences to be brief where a formal tone would ' +
-    'elaborate. Contractions are expected throughout ("I\'m," "I\'ve," "it\'s"). Vocabulary should sound like ' +
+    'elaborate. Use contractions where they sound natural ("I\'m," "I\'ve," "it\'s"). Vocabulary should sound like ' +
     'natural spoken English, not corporate writing. Paragraphs can be shorter and more loosely connected, as ' +
     'in natural speech. Close warmly and simply, as one professional writing to another.',
 };
@@ -148,6 +161,8 @@ function buildUserPrompt(
 
 ${toneDescriptor}
 
+${exampleGuidance(cvText, jobDescription)}
+
 <JOB_TITLE>${jobTitle}</JOB_TITLE>
 <COMPANY>${companyName}</COMPANY>
 
@@ -159,7 +174,7 @@ ${jobDescription}
 ${cvText}${skillsLine}
 </CANDIDATE_EVIDENCE>
 
-Write only the body paragraphs of the cover letter. Do not add placeholders. Mention the company name naturally in the letter, and include the exact job title text given above — "${jobTitle}" — verbatim at least once (you may still discuss the role in your own words elsewhere; this exact phrase must appear somewhere).`;
+Check the draft silently before responding. Check that the closing stands on its own after a blank line. Check every essential qualification, remove unsupported positive or negative claims and repeated examples, and aim for 300–380 words. A strong, complete letter can be shorter (220 minimum, 450 maximum). Write only the body paragraphs of the cover letter. Do not add placeholders. Mention the company name naturally in the letter, and include the exact job title text given above — "${jobTitle}" — verbatim at least once (you may still discuss the role in your own words elsewhere; this exact phrase must appear somewhere).`;
 }
 
 /** Falls back to treating the whole CV text as (undifferentiated) experience
@@ -198,6 +213,23 @@ export class CoverLetterValidationError extends Error {
     super(message);
     this.name = 'CoverLetterValidationError';
   }
+}
+
+// Rephrase only an explicit future learning goal for an unverified job term.
+// Keep independent experience claims intact for validation, even in the same sentence.
+export function clarifyLearningGoal(text: string, evidence: CvEvidence, job: string): string {
+  if (!/to develop my /i.test(text)) return text;
+  const missing = new Set(computeUnestablishedJdTerms(job, evidence).map((t) => t.toLowerCase()));
+  const clarified = text.replace(
+    /(^|[.!?]\s+)I would welcome (?:a practical|the) opportunity to develop my ([A-Za-z][A-Za-z0-9+#./-]*) skills(?=[,.!?]|$)/gi,
+    (original: string, boundary: string, tool: string) =>
+      missing.has(tool.toLowerCase()) ? boundary + 'I am keen to learn ' + tool : original,
+  );
+  if (clarified === text) return text;
+  return clarified.replace(
+    /(^|[.!?]\s+)The role also requires ([A-Za-z][A-Za-z0-9+#./-]*)\. (?=I am keen to learn \2\b)/g,
+    '$1',
+  );
 }
 
 function validateOutput(text: string, guardEvidence: CvEvidence, jobDescription: string): void {
@@ -275,7 +307,7 @@ function buildRepairInstruction(unsupportedTerms: string[]): string {
   return (
     `Your previous draft was rejected because it claimed experience or possession — not supported ` +
     `by CANDIDATE_EVIDENCE — for: ${unsupportedTerms.join(', ')}. Rewrite the letter without making ` +
-    'unsupported possession/experience claims for these items. You may: omit them; describe them only ' +
+    'unsupported possession/experience claims for these items. Omit optional items only; for essentials, describe them only ' +
     "as part of the role's requirements without claiming the candidate has them; express genuine " +
     'interest or eagerness to learn them; or use weaker, knowledge/familiarity-only wording ONLY where ' +
     'CANDIDATE_EVIDENCE genuinely supports that wording for that specific item. Do not invent new ' +
@@ -306,9 +338,9 @@ function buildProactiveGuidance(unestablishedTerms: string[]): string | undefine
     `The following items from EMPLOYER_REQUIREMENTS are NOT established anywhere in ` +
     `CANDIDATE_EVIDENCE: ${unestablishedTerms.join(', ')}. Do not claim the candidate has, knows, ` +
     'is experienced with, is proficient in, or even has limited/basic experience with any of these — ' +
-    'that would be a fabrication. You may express genuine interest or willingness to learn them if it ' +
-    "genuinely improves the letter, or simply omit them. This doesn't mean the letter should ignore " +
-    'these requirements entirely — ground the letter in what CANDIDATE_EVIDENCE actually supports.'
+    'that would be a fabrication. You may express genuine interest or willingness to learn them when ' +
+    'relevant. Address essential items by name without inferring absence. Ground discussion of ' +
+    'these requirements in what CANDIDATE_EVIDENCE actually supports.'
   );
 }
 
@@ -419,11 +451,19 @@ export class CoverLetterAiService {
   // configured" (unset or an obvious placeholder value), not "broken."
   private readonly anthropic?: Anthropic;
 
-  constructor(private readonly config: ConfigService) {
-    this.openai = new OpenAI({ apiKey: config.getOrThrow<string>('OPENAI_API_KEY') });
+  constructor(
+    private readonly config: ConfigService,
+    private readonly budget: AiBudgetService,
+  ) {
+    this.openai = new OpenAI({
+      maxRetries: 0,
+      apiKey: config.getOrThrow<string>('OPENAI_API_KEY'),
+    });
 
     const anthropicKey = resolveOptionalApiKey(config, 'ANTHROPIC_API_KEY');
-    this.anthropic = anthropicKey ? new Anthropic({ apiKey: anthropicKey }) : undefined;
+    this.anthropic = anthropicKey
+      ? new Anthropic({ maxRetries: 0, apiKey: anthropicKey })
+      : undefined;
   }
 
   async generateCoverLetter(
@@ -470,6 +510,7 @@ export class CoverLetterAiService {
           combineGuidance(proactiveGuidance, repairInstructionFor(unsupportedTermsSeen)),
         );
       } catch (err) {
+        if (err instanceof AiBudgetError) throw err;
         lastError = err;
         this.logger.warn(
           `OpenAI cover letter attempt ${attempt}/${MAX_ATTEMPTS} failed: ${describeError(err)}`,
@@ -502,6 +543,7 @@ export class CoverLetterAiService {
           combineGuidance(proactiveGuidance, repairInstructionFor(unsupportedTermsSeen)),
         );
       } catch (err) {
+        if (err instanceof AiBudgetError) throw err;
         lastError = err;
         this.logger.warn(
           `Anthropic cover letter attempt ${attempt}/${MAX_ATTEMPTS} failed: ${describeError(err)}`,
@@ -533,18 +575,20 @@ export class CoverLetterAiService {
     if (guidanceMessage) messages.push({ role: 'system', content: guidanceMessage });
     messages.push({ role: 'user', content: userPrompt });
 
-    const response = await this.openai.chat.completions.create({
-      model: 'gpt-4o',
-      temperature: 0.7,
+    const request: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming = {
+      ...LUNA_OPTIONS,
       messages,
-    });
+    };
+    await this.budget.reserve(request);
+    const response = await this.openai.chat.completions.create(request);
 
-    const content = response.choices[0]?.message?.content?.trim() ?? '';
+    const draft = response.choices[0]?.message?.content?.trim() ?? '';
+    const content = clarifyLearningGoal(draft, guardEvidence, jobDescription);
     validateOutput(content, guardEvidence, jobDescription);
 
     return {
       content,
-      modelUsed: 'gpt-4o',
+      modelUsed: LUNA,
       tokensUsed: response.usage?.total_tokens ?? 0,
     };
   }
@@ -567,20 +611,22 @@ export class CoverLetterAiService {
     // there instead of the messages array.
     const system = guidanceMessage ? `${SYSTEM_PROMPT_V1}\n\n${guidanceMessage}` : SYSTEM_PROMPT_V1;
 
-    const response = await this.anthropic.messages.create({
+    const request: Anthropic.MessageCreateParamsNonStreaming = {
       model: 'claude-3-5-sonnet-20241022',
       max_tokens: 2048,
       temperature: 0.7,
       system,
       messages: [{ role: 'user', content: userPrompt }],
-    });
+    };
+    await this.budget.reserve(request);
+    const response = await this.anthropic.messages.create(request);
 
     const block = response.content[0];
     if (!block || block.type !== 'text') {
       throw new Error('Unexpected Anthropic response format');
     }
 
-    const content = block.text.trim();
+    const content = clarifyLearningGoal(block.text.trim(), guardEvidence, jobDescription);
     validateOutput(content, guardEvidence, jobDescription);
 
     return {

@@ -1,3 +1,4 @@
+import { AiBudgetService } from './ai-budget.service';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { type ExecutionContext, type INestApplication, ValidationPipe } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -83,6 +84,7 @@ describe('AiRateLimitGuard (HTTP integration, real Redis)', () => {
         { provide: AnalysisService, useValue: { submit: submitMock } },
         AiRateLimitService,
         AiRateLimitGuard,
+        { provide: AiBudgetService, useValue: { requireEnabled: () => 1 } },
         { provide: AI_RATE_LIMIT_OPTIONS, useValue: rateLimitOptions },
       ],
     })
@@ -134,16 +136,7 @@ describe('AiRateLimitGuard (HTTP integration, real Redis)', () => {
     const submitMock = jest.fn().mockResolvedValue({ id: 'analysis-1', status: 'pending' });
 
     const moduleRef = await Test.createTestingModule({
-      imports: [
-        ConfigModule.forRoot({ isGlobal: true }),
-        BullModule.forRootAsync({
-          inject: [ConfigService],
-          useFactory: (config: ConfigService) => ({
-            connection: { url: config.getOrThrow<string>('REDIS_URL') },
-          }),
-        }),
-        BullModule.registerQueue({ name: 'cv-analysis', defaultJobOptions: QUEUE_JOB_RETENTION }),
-      ],
+      // This scenario mocks the limiter. Do not open a Redis socket during teardown.
       controllers: [AnalysisController],
       providers: [
         { provide: AnalysisService, useValue: { submit: submitMock } },
@@ -154,6 +147,7 @@ describe('AiRateLimitGuard (HTTP integration, real Redis)', () => {
           },
         },
         AiRateLimitGuard,
+        { provide: AiBudgetService, useValue: { requireEnabled: () => 1 } },
         { provide: AI_RATE_LIMIT_OPTIONS, useValue: { limit: 5, windowMs: 600_000 } },
       ],
     })

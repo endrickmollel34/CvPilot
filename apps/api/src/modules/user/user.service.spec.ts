@@ -265,10 +265,29 @@ describe('UserService — account erasure (deleteByClerkId)', () => {
       return {
         userId: MOCK_USER_A.id,
         providerSubscriptionId: 'sub_123',
+        provider: 'STRIPE',
         status: 'active',
         ...overrides,
       };
     }
+
+    it.each(['AZAMPAY', 'CLICKPESA'])(
+      'keeps %s identifiers out of Stripe during erasure',
+      async (provider) => {
+        mockSubscriptionRepo.findOneBy.mockResolvedValue({ ...subWith({}), provider });
+        await service.deleteByClerkId('clerk-a');
+        expect(mockStripeProvider.cancelSubscription).not.toHaveBeenCalled();
+        expect(mockManagerDelete).toHaveBeenCalledWith(UserEntity, { id: MOCK_USER_A.id });
+      },
+    );
+
+    it('uses the Stripe adapter only for a Stripe-owned identifier', async () => {
+      mockSubscriptionRepo.findOneBy.mockResolvedValue(
+        subWith({ providerSubscriptionId: 'sub_owner' }),
+      );
+      await service.deleteByClerkId('clerk-a');
+      expect(mockStripeProvider.cancelSubscription).toHaveBeenCalledWith('sub_owner');
+    });
 
     it.each(['active', 'trialing', 'past_due', 'incomplete'])(
       'cancels the subscription when status is %s',

@@ -305,3 +305,49 @@ describe('generateCoverLetterPdf', () => {
     expect(pageCount).toBe(1);
   });
 });
+
+describe('Tanzanian sender block', () => {
+  it('places full name, postal box, region, email and date before recipient', async () => {
+    const text = await extractText(
+      await generateCoverLetterPdf({
+        ...BASE_INPUT,
+        candidateName: 'Musa Ali Omari',
+        senderAddress: 'P.o Box 0012, Dar es Salaam, Tanzania',
+      }),
+    );
+    const positions = [
+      'Musa Ali Omari',
+      'P.O Box 0012 Dar es Salaam',
+      'jane@example.com',
+      '5 March 2026',
+      'John Smith',
+    ].map((line) => text.indexOf(line));
+    expect(positions.every((i) => i >= 0)).toBe(true);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+    expect(text).not.toContain('Tanzania');
+    expect(text).not.toContain('+44');
+  });
+  it('uses a supplied CV location when only a box is entered', async () => {
+    const text = await extractText(
+      await generateCoverLetterPdf({
+        ...BASE_INPUT,
+        senderAddress: 'PO Box 24',
+        location: 'Kigoma, Tanzania',
+      }),
+    );
+    expect(text).toContain('Kigoma');
+    expect(text).toContain('P.O Box 24 Kigoma');
+  });
+});
+
+it('adds a generic addressee above the employer when no contact is provided', async () => {
+  const text = await extractText(
+    await generateCoverLetterPdf({
+      ...BASE_INPUT,
+      recipientName: undefined,
+      recipientTitle: undefined,
+      companyAddress: 'Morogoro',
+    }),
+  );
+  expect(text).toMatch(/The Hiring Manager\s+Acme Corp\s+Morogoro/);
+});

@@ -81,11 +81,41 @@ describe('BillingController', () => {
     expect(mockBillingService.getSubscription).toHaveBeenCalledWith('clerk-1');
   });
 
-  // Regression coverage: the controller does no DTO mapping of its own — it
-  // returns BillingService's result verbatim — so cancelAtPeriodEnd (and
-  // every other field) must reach the HTTP response exactly as the service
-  // returned it. Guards against a future refactor accidentally introducing a
-  // mapping layer (or a ClassSerializerInterceptor) that silently strips it.
+  it.each([
+    ['AZAMPAY', 'one_time', { adjustmentKind: 'refunded' }],
+    ['AZAMPAY', 'one_time', { adjustmentKind: 'reversed' }],
+    ['STRIPE', 'recurring', { billingProduct: 'pro_monthly' }],
+    ['STRIPE', 'recurring', { billingProduct: 'pro_annual' }],
+  ] as const)(
+    'limits %s dashboard fields to display data %j %j',
+    async (provider, billingCycle, labels) => {
+      const display = {
+        plan: 'pro',
+        status: 'active',
+        billingCycle,
+        cancelAtPeriodEnd: true,
+        currentPeriodEnd: new Date('2027-01-16T15:10:45Z'),
+      };
+      mockBillingService.getSubscription.mockResolvedValue({
+        ...display,
+        provider,
+        userId: 'private',
+        providerCustomerId: 'private',
+        providerSubscriptionId: 'private',
+        providerMetadata: { ...labels, paymentId: 'internal', adjustmentId: 'internal' },
+      });
+      expect(await controller.getSubscription({ clerkId: 'clerk-1' })).toStrictEqual({
+        ...display,
+        providerMetadata: labels,
+      });
+    },
+  );
+
+  it('returns null to the dashboard when no subscription exists', async () => {
+    mockBillingService.getSubscription.mockResolvedValue(null);
+    expect(await controller.getSubscription({ clerkId: 'clerk-1' })).toBeNull();
+  });
+
   it('getSubscription returns cancelAtPeriodEnd unmodified in the response body', async () => {
     const sub = {
       plan: 'pro',

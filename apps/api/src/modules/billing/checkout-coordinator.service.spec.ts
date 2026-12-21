@@ -12,7 +12,7 @@ import type {
 const params: CheckoutSessionParams = {
   userId: 'user-1',
   product: 'pro_monthly',
-  currency: 'GBP',
+  currency: 'EUR',
   successUrl: 'http://localhost/success',
   cancelUrl: 'http://localhost/cancel',
 };
@@ -25,6 +25,7 @@ function harness() {
   let failSave = false;
   const queries: string[] = [];
   const manager = {
+    existsBy: async () => false,
     query: jest.fn(async (sql: string) => {
       queries.push(sql);
       return [{ id: 'user-1' }];

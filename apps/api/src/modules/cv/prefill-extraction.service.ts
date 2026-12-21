@@ -1,3 +1,9 @@
+import {
+  AiBudgetError,
+  AiBudgetService,
+  LUNA,
+  LUNA_OPTIONS,
+} from '../../common/rate-limit/ai-budget.service';
 import { randomUUID } from 'crypto';
 
 import { Injectable, Logger } from '@nestjs/common';
@@ -103,7 +109,17 @@ import type { CvContent } from '@cvpilot/shared';
 // consistently with the existing workExperience-shaped fields (title,
 // optional link/dates, bullets) — see cv.types.ts's CvProjectEntry for the
 // shape decision. No existing field touched.
-const EXTRACTION_VERSION = 6;
+const EXTRACTION_VERSION = 9;
+
+function diplomaFields(degree: string, field?: string) {
+  const parts = /^((?:(?:advanced|higher|postgraduate|ordinary|national) )?diploma) in (.+)$/i.exec(
+    degree.trim(),
+  );
+  if (!parts || (field?.trim() && field.trim().toLowerCase() !== parts[2]!.trim().toLowerCase())) {
+    return { degree, field };
+  }
+  return { degree: parts[1]!, field: field?.trim() || parts[2]!.trim() };
+}
 const MAX_ATTEMPTS = 3;
 
 // Exported so prefill-extraction.service.spec.ts's sentinel test can assert
@@ -111,6 +127,7 @@ const MAX_ATTEMPTS = 3;
 // "one source of truth, tests read the real constant" pattern already used
 // for JSON_SCHEMA_HINT/ExtractionResponseSchema below.
 export const SYSTEM_PROMPT = [
+  'Copy the entire employer field verbatim. In Title | Employer | Location, keep any city prefix in Employer even if repeated in Location.',
   'You are a CV data extractor. Extract structured information from the CV text provided.',
   'Rules:',
   '- Return ONLY valid JSON, no markdown, no explanation.',
@@ -250,8 +267,14 @@ export class PrefillExtractionService {
   private readonly logger = new Logger(PrefillExtractionService.name);
   private readonly openai: OpenAI;
 
-  constructor(private readonly config: ConfigService) {
-    this.openai = new OpenAI({ apiKey: config.getOrThrow<string>('OPENAI_API_KEY') });
+  constructor(
+    private readonly config: ConfigService,
+    private readonly budget: AiBudgetService,
+  ) {
+    this.openai = new OpenAI({
+      maxRetries: 0,
+      apiKey: config.getOrThrow<string>('OPENAI_API_KEY'),
+    });
   }
 
   async extract(cvText: string): Promise<PrefillExtractionResult> {
@@ -261,6 +284,7 @@ export class PrefillExtractionService {
       try {
         return await this.callOpenAI(cvText);
       } catch (err) {
+        if (err instanceof AiBudgetError) throw err;
         lastError = err;
         this.logger.warn(`Prefill extraction attempt ${attempt}/${MAX_ATTEMPTS} failed`);
       }
@@ -277,9 +301,8 @@ export class PrefillExtractionService {
   }
 
   private async callOpenAI(cvText: string): Promise<PrefillExtractionResult> {
-    const response = await this.openai.chat.completions.create({
-      model: 'gpt-4o-mini',
-      temperature: 0.1,
+    const request: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming = {
+      ...LUNA_OPTIONS,
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
@@ -288,30 +311,32 @@ export class PrefillExtractionService {
           content: `<CV_TEXT>\n${cvText}\n</CV_TEXT>\n\nExtract the CV data into this JSON structure:\n${JSON_SCHEMA_HINT}`,
         },
       ],
-    });
+    };
+    await this.budget.reserve(request);
+    const response = await this.openai.chat.completions.create(request);
 
     const raw: unknown = JSON.parse(response.choices[0]?.message?.content ?? '{}');
     const parsed = ExtractionResponseSchema.parse(raw);
     const tokensUsed = response.usage?.total_tokens ?? 0;
 
-    this.logger.log(`Prefill extraction complete — model: gpt-4o-mini, tokens: ${tokensUsed}`);
+    this.logger.log(`Prefill extraction complete — model: ${LUNA}, tokens: ${tokensUsed}`);
 
     return {
-      content: this.mapToContent(parsed),
-      modelUsed: 'gpt-4o-mini',
+      content: this.mapToContent(parsed, cvText),
+      modelUsed: LUNA,
       tokensUsed,
       version: EXTRACTION_VERSION,
     };
   }
 
-  private mapToContent(parsed: ExtractionResponse): CvContent {
+  private mapToContent(parsed: ExtractionResponse, source = ''): CvContent {
     return {
       version: 1,
       personalDetails: parsed.personalDetails,
       summary: parsed.summary,
       workExperience: parsed.workExperience.map((e) => ({
         id: randomUUID(),
-        company: e.company,
+        company: recoverEmployer(source, e),
         title: e.title,
         location: e.location,
         startDate: e.startDate,
@@ -330,8 +355,7 @@ export class PrefillExtractionService {
       education: parsed.education.map((e) => ({
         id: randomUUID(),
         institution: e.institution,
-        degree: e.degree,
-        field: e.field,
+        ...diplomaFields(e.degree, e.field),
         location: e.location,
         startDate: e.startDate,
         endDate: e.endDate,
@@ -373,4 +397,34 @@ export class PrefillExtractionService {
       ],
     };
   }
+}
+
+/** Repair only a unique, explicitly delimited title | company | location header. */
+export function recoverEmployer(
+  source: string,
+  entry: ExtractionResponse['workExperience'][number],
+): string {
+  const { title, company, location } = entry;
+  if (!title || !location || !company) return company;
+  const normal = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
+  const matches = new Set<string>();
+  for (const line of source.split(/\r?\n/)) {
+    const parts = line.trim().split(/\s*\|\s*|\s+\/\s+|\t+/);
+    // Some exports include a fourth column with the employment period.
+    if (
+      parts.length === 4 &&
+      /^\d{4}(?:-\d{2})?\s*(?:to|[-–—])\s*(?:present|current|\d{4}(?:-\d{2})?)$/i.test(
+        parts[3]!.trim(),
+      )
+    ) {
+      parts.pop();
+    }
+    const [role, employer, city] = parts;
+    if (parts.length !== 3 || !role || !employer || !city) continue;
+    if (normal(role) === normal(title) && normal(city) === normal(location)) matches.add(employer);
+  }
+  const [full] = matches;
+  return matches.size === 1 && full && normal(full) === normal(location + ' ' + company)
+    ? full
+    : company;
 }

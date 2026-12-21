@@ -5,7 +5,7 @@ export class AuditLogEntity {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
-  @Column({ name: 'user_id', nullable: true })
+  @Column({ name: 'user_id', type: 'uuid', nullable: true })
   userId?: string;
 
   @Column({ length: 100 })
@@ -14,7 +14,7 @@ export class AuditLogEntity {
   @Column({ name: 'entity_type', length: 50, nullable: true })
   entityType?: string;
 
-  @Column({ name: 'entity_id', nullable: true })
+  @Column({ name: 'entity_id', type: 'uuid', nullable: true })
   entityId?: string;
 
   @Column({ type: 'jsonb', nullable: true })

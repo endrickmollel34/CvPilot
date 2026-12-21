@@ -2,7 +2,7 @@ import Link from 'next/link';
 
 import type { SubscriptionDto } from '@/lib/billingApi';
 import { ManageBillingButton } from './ManageBillingButton';
-import { resolvePeriodLabel } from './billingLabels';
+import { prepaidSummary, resolveIntroLabel, resolvePeriodLabel } from './billingLabels';
 
 const PLAN_LABELS: Record<string, string> = {
   free: 'Free',
@@ -22,7 +22,6 @@ const BILLING_PRODUCT_LABELS: Record<string, string> = {
 
 const STATUS_LABELS: Record<string, string> = {
   active: 'Active',
-  trialing: 'Trial',
   past_due: 'Past due',
   cancelled: 'Cancelled',
   incomplete: 'Incomplete',
@@ -45,13 +44,15 @@ function formatDate(iso: string): string {
 }
 
 interface Props {
+  effectivePlan?: string;
   // 'error' means the subscription fetch failed — kept distinct from `null`
   // (no subscription row, i.e. genuinely on the Free plan) so a transient
   // API error is never mistaken for "you're on the Free plan".
   subscription: SubscriptionDto | null | 'error';
+  awaitingCancellation?: boolean;
 }
 
-export function BillingSummary({ subscription }: Props) {
+export function BillingSummary({ subscription, awaitingCancellation, effectivePlan }: Props) {
   if (subscription === 'error') {
     return (
       <section className="mb-8 rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
@@ -61,6 +62,32 @@ export function BillingSummary({ subscription }: Props) {
         <p className="text-sm text-gray-500">
           Couldn&apos;t load your subscription right now. Your plan and access are unaffected —
           please refresh in a moment.
+        </p>
+      </section>
+    );
+  }
+
+  if (subscription?.billingCycle === 'one_time') {
+    return (
+      <section className="mb-8 rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-400">Billing</h2>
+        <p className="mt-1 text-base font-semibold text-gray-900">
+          {prepaidSummary(
+            effectivePlan,
+            subscription.currentPeriodEnd,
+            subscription.providerMetadata?.adjustmentKind,
+          )}
+        </p>
+      </section>
+    );
+  }
+
+  if (awaitingCancellation) {
+    return (
+      <section className="mb-8 rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+        <h2 className="text-base font-semibold text-gray-900">Current plan: Free</h2>
+        <p className="mt-1 text-sm text-gray-600">
+          Your paid period has ended. You can upgrade again once cancellation is confirmed.
         </p>
       </section>
     );
@@ -98,7 +125,9 @@ export function BillingSummary({ subscription }: Props) {
           <span
             className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_COLORS[status] ?? 'bg-gray-100 text-gray-600'}`}
           >
-            {STATUS_LABELS[status] ?? status}
+            {status === 'trialing'
+              ? resolveIntroLabel(billingProduct)
+              : (STATUS_LABELS[status] ?? status)}
           </span>
         </div>
         {currentPeriodEnd && (

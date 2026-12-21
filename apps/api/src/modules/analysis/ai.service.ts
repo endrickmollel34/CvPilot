@@ -1,3 +1,9 @@
+import {
+  AiBudgetError,
+  AiBudgetService,
+  LUNA,
+  LUNA_OPTIONS,
+} from '../../common/rate-limit/ai-budget.service';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
@@ -115,11 +121,19 @@ export class AiService {
   // configured" (unset or an obvious placeholder value), not "broken."
   private readonly anthropic?: Anthropic;
 
-  constructor(private readonly config: ConfigService) {
-    this.openai = new OpenAI({ apiKey: config.getOrThrow<string>('OPENAI_API_KEY') });
+  constructor(
+    private readonly config: ConfigService,
+    private readonly budget: AiBudgetService,
+  ) {
+    this.openai = new OpenAI({
+      maxRetries: 0,
+      apiKey: config.getOrThrow<string>('OPENAI_API_KEY'),
+    });
 
     const anthropicKey = resolveOptionalApiKey(config, 'ANTHROPIC_API_KEY');
-    this.anthropic = anthropicKey ? new Anthropic({ apiKey: anthropicKey }) : undefined;
+    this.anthropic = anthropicKey
+      ? new Anthropic({ maxRetries: 0, apiKey: anthropicKey })
+      : undefined;
   }
 
   async runAnalysis(cvText: string, jobDescription: string): Promise<AiCallResult> {
@@ -127,6 +141,7 @@ export class AiService {
       try {
         return await this.callOpenAI(cvText, jobDescription);
       } catch (err) {
+        if (err instanceof AiBudgetError) throw err;
         // Privacy-safe logging: only the error's .name (a fixed, enumerable
         // SDK error type) is logged — never the raw error object or its
         // .message, which is provider-authored and not a guaranteed-safe
@@ -148,6 +163,7 @@ export class AiService {
       try {
         return await this.callAnthropic(cvText, jobDescription);
       } catch (err) {
+        if (err instanceof AiBudgetError) throw err;
         this.logger.warn(
           `Anthropic analysis attempt ${attempt}/${MAX_ATTEMPTS} failed (${errorType(err)})`,
         );
@@ -158,22 +174,23 @@ export class AiService {
   }
 
   private async callOpenAI(cvText: string, jobDescription: string): Promise<AiCallResult> {
-    const response = await this.openai.chat.completions.create({
-      model: 'gpt-4o',
-      temperature: 0.2,
+    const request: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming = {
+      ...LUNA_OPTIONS,
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: ANALYSIS_SYSTEM_PROMPT },
         { role: 'user', content: buildUserPrompt(cvText, jobDescription) },
       ],
-    });
+    };
+    await this.budget.reserve(request);
+    const response = await this.openai.chat.completions.create(request);
 
     const raw: unknown = JSON.parse(response.choices[0]?.message?.content ?? '{}');
     const result = AnalysisResponseSchema.parse(raw);
 
     return {
       result,
-      modelUsed: 'gpt-4o',
+      modelUsed: LUNA,
       tokensUsed: response.usage?.total_tokens ?? 0,
     };
   }
@@ -186,13 +203,15 @@ export class AiService {
       throw new Error('Anthropic client is not configured');
     }
 
-    const response = await this.anthropic.messages.create({
+    const request: Anthropic.MessageCreateParamsNonStreaming = {
       model: 'claude-3-5-sonnet-20241022',
       max_tokens: 2048,
       temperature: 0.2,
       system: ANALYSIS_SYSTEM_PROMPT,
       messages: [{ role: 'user', content: buildUserPrompt(cvText, jobDescription) }],
-    });
+    };
+    await this.budget.reserve(request);
+    const response = await this.anthropic.messages.create(request);
 
     const block = response.content[0];
     if (!block || block.type !== 'text') {

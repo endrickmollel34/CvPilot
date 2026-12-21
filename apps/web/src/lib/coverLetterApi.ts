@@ -32,7 +32,14 @@ export interface CoverLetterDto {
   // AI-provider failure (timeout, rate limit, etc.); undefined on any
   // letter that failed before this field existed, or for any non-'other'
   // unanticipated cause.
-  failureReason?: 'grounding' | 'provider_error' | 'other';
+  failureReason?:
+    | 'grounding'
+    | 'coverage'
+    | 'unsupported_denial'
+    | 'repetition'
+    | 'length'
+    | 'provider_error'
+    | 'other';
   createdAt: string;
   generatedAt?: string;
   // Undefined when the source CV has since been deleted — always optional.

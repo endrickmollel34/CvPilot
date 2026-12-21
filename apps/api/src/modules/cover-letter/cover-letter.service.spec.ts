@@ -318,8 +318,39 @@ describe('CoverLetterService', () => {
 
   // ─── process() ───────────────────────────────────────────────────────────────
 
+  it.each([249, 451])('rejects a %i word draft without retrying or using quota', async (count) => {
+    mockAiService.generateCoverLetter.mockResolvedValue({
+      content: 'word '.repeat(count),
+      modelUsed: 'test',
+      tokensUsed: 500,
+    });
+    mockCvService.findById.mockResolvedValue(MOCK_CV);
+    await service.process({
+      data: {
+        coverLetterId: 'letter-1',
+        userId: 'user-1',
+        cvId: 'cv-1',
+        jobTitle: 'Senior Engineer',
+        companyName: 'Acme Corp',
+        jobDescription: 'Lead backend development.',
+        tone: 'professional',
+      },
+    } as unknown as Job<CoverLetterJobData>);
+
+    expect(mockAiService.generateCoverLetter).toHaveBeenCalledTimes(1);
+    expect(mockRepo.update).toHaveBeenCalledWith('letter-1', {
+      status: 'failed',
+      failureReason: 'length',
+    });
+    expect(mockManager.update).not.toHaveBeenCalled();
+    expect(mockEventEmitter.emit).toHaveBeenCalledWith('cover-letter.failed', {
+      coverLetterId: 'letter-1',
+    });
+  });
+
   it('updates entity to generated and emits SSE event when AI succeeds', async () => {
     const generatedContent =
+      'Example '.repeat(300) +
       'Dear Hiring Manager, I am writing to express my interest in the Senior Engineer position at Acme Corp. ' +
       'My experience in TypeScript development makes me an excellent candidate for this role. ' +
       'I look forward to discussing how I can contribute to Acme Corp.';
@@ -371,7 +402,7 @@ describe('CoverLetterService', () => {
   // source file happened to contain.
   it('sends AI-redacted CV text (no email/LinkedIn) to the AI provider for an uploaded CV, never the raw parsedContent', async () => {
     mockAiService.generateCoverLetter.mockResolvedValue({
-      content: 'Dear Hiring Manager, ...',
+      content: 'Example '.repeat(300) + 'Dear Hiring Manager, ...',
       modelUsed: 'gpt-4o',
       tokensUsed: 300,
     });
@@ -408,7 +439,7 @@ describe('CoverLetterService', () => {
   // 'failed' instead of silently reporting success with untracked usage.
   it('rolls back the content/status update and marks the letter failed when the transactional audit write fails', async () => {
     mockAiService.generateCoverLetter.mockResolvedValue({
-      content: 'Dear Hiring Manager, ...',
+      content: 'Example '.repeat(300) + 'Dear Hiring Manager, ...',
       modelUsed: 'gpt-4o',
       tokensUsed: 400,
     });
@@ -444,7 +475,8 @@ describe('CoverLetterService', () => {
 
   it('generates from a builder/prefilled CV whose usable content lives only in structured content, never in parsedContent (regression)', async () => {
     mockAiService.generateCoverLetter.mockResolvedValue({
-      content: 'Dear Hiring Manager, ... Acme Corp ... Senior Engineer ...',
+      content:
+        'Example '.repeat(300) + 'Dear Hiring Manager, ... Acme Corp ... Senior Engineer ...',
       modelUsed: 'gpt-4o',
       tokensUsed: 300,
     });
@@ -501,7 +533,8 @@ describe('CoverLetterService', () => {
 
   it('prefers current structured content over a stale original extraction when both happen to be present', async () => {
     mockAiService.generateCoverLetter.mockResolvedValue({
-      content: 'Dear Hiring Manager, ... Acme Corp ... Senior Engineer ...',
+      content:
+        'Example '.repeat(300) + 'Dear Hiring Manager, ... Acme Corp ... Senior Engineer ...',
       modelUsed: 'gpt-4o',
       tokensUsed: 300,
     });
@@ -569,7 +602,8 @@ describe('CoverLetterService', () => {
 
   it('passes plain-text evidence with no skills-only terms for upload-only CVs with no structured content (must still work)', async () => {
     mockAiService.generateCoverLetter.mockResolvedValue({
-      content: 'Dear Hiring Manager, ... Acme Corp ... Senior Engineer ...',
+      content:
+        'Example '.repeat(300) + 'Dear Hiring Manager, ... Acme Corp ... Senior Engineer ...',
       modelUsed: 'gpt-4o',
       tokensUsed: 300,
     });
@@ -855,7 +889,7 @@ describe('CoverLetterService', () => {
     await service.listForUser('clerk-1', { page: 1, limit: 20 });
 
     expect(mockRepo.findAndCount).toHaveBeenCalledWith(
-      expect.objectContaining({ relations: ['cv'] }),
+      expect.objectContaining({ relations: { cv: true } }),
     );
   });
 
@@ -868,7 +902,7 @@ describe('CoverLetterService', () => {
 
     expect(mockRepo.findOne).toHaveBeenCalledWith({
       where: { id: 'letter-1', userId: 'user-1' },
-      relations: ['cv'],
+      relations: { cv: true },
     });
   });
 
@@ -891,7 +925,7 @@ describe('CoverLetterService', () => {
   const DOWNLOADABLE_LETTER = {
     ...MOCK_LETTER,
     status: 'generated' as const,
-    content: 'Dear Hiring Manager, ...',
+    content: 'Example '.repeat(300) + 'Dear Hiring Manager, ...',
   };
 
   // Orphan-PDF fix (see the module report): every download must reuse the
@@ -954,7 +988,7 @@ describe('CoverLetterService', () => {
 
       expect(mockRepo.findOne).toHaveBeenCalledWith({
         where: { id: 'letter-1', userId: MOCK_USER.id },
-        relations: ['cv'],
+        relations: { cv: true },
       });
       expect(mockRepo.delete).toHaveBeenCalledWith('letter-1');
     });

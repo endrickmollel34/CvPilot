@@ -27,7 +27,14 @@ function mockSub(
   status: SubscriptionStatus,
   extra: Record<string, unknown> = {},
 ) {
-  return { userId: 'user-1', providerCustomerId: 'cus_1', plan, status, ...extra };
+  return {
+    userId: 'user-1',
+    provider: 'STRIPE',
+    providerCustomerId: 'cus_1',
+    plan,
+    status,
+    ...extra,
+  };
 }
 
 describe('BillingService', () => {
@@ -105,6 +112,30 @@ describe('BillingService', () => {
     stubUsageCounts();
   });
 
+  it('enforces exhausted Free quotas in production without contacting Stripe', async () => {
+    const previous = process.env['NODE_ENV'];
+    try {
+      process.env['NODE_ENV'] = 'production';
+      stubUsageCounts({ analyses: 2, coverLetters: 1 });
+      mockCvRepo.count.mockResolvedValue(1);
+      await expect(service.canPerformAction('user-1', 'analyse')).resolves.toBe(false);
+      await expect(service.canPerformAction('user-1', 'cover-letter')).resolves.toBe(false);
+      await expect(service.getUsageSummary('clerk-1')).resolves.toMatchObject({
+        plan: 'free',
+        usage: {
+          analyses: { remaining: 0 },
+          coverLetters: { remaining: 0 },
+          builderCvs: { remaining: 0 },
+          tailorings: { limit: 0 },
+        },
+      });
+      expect(mockStripeProvider.createCheckoutSession).not.toHaveBeenCalled();
+    } finally {
+      if (previous === undefined) delete process.env['NODE_ENV'];
+      else process.env['NODE_ENV'] = previous;
+    }
+  });
+
   // ─── createCheckoutSession() — this is the exact method the fixed frontend ──
   // now calls for the first time; it previously had zero test coverage.
 
@@ -122,7 +153,7 @@ describe('BillingService', () => {
           userId: 'user-1',
           providerCustomerId: undefined,
           product: 'pro_monthly',
-          currency: 'GBP',
+          currency: 'EUR',
         }),
       );
       expect(result).toEqual({ url: 'https://checkout.stripe.com/session-1' });
@@ -137,7 +168,7 @@ describe('BillingService', () => {
       await service.createCheckoutSession('clerk-1', 'pro_annual');
 
       expect(mockStripeProvider.createCheckoutSession).toHaveBeenCalledWith(
-        expect.objectContaining({ product: 'pro_annual' }),
+        expect.objectContaining({ product: 'pro_annual', currency: 'EUR' }),
       );
     });
 
@@ -151,6 +182,7 @@ describe('BillingService', () => {
       mockSubscriptionRepo.findOneBy.mockResolvedValue({
         userId: 'user-1',
         providerCustomerId: 'cus_existing123',
+        provider: 'STRIPE',
         plan: 'pro',
         status: 'cancelled',
       });
@@ -178,6 +210,23 @@ describe('BillingService', () => {
           successUrl: expect.stringContaining('/dashboard?checkout=success'),
           cancelUrl: expect.stringContaining('/dashboard?checkout=cancelled'),
         }),
+      );
+    });
+
+    it('does not send a past mobile money customer identifier to Stripe', async () => {
+      mockSubscriptionRepo.findOneBy.mockResolvedValue(
+        mockSub('free', 'cancelled', { provider: 'AZAMPAY', providerCustomerId: 'mobile-qa' }),
+      );
+      await expect(service.createPortalSession('clerk-1')).rejects.toThrow(
+        'No active subscription',
+      );
+      expect(mockStripeProvider.createCustomerPortalSession).not.toHaveBeenCalled();
+      mockStripeProvider.createCheckoutSession.mockResolvedValue({
+        url: 'https://example.invalid',
+      });
+      await service.createCheckoutSession('clerk-1', 'pro_monthly');
+      expect(mockStripeProvider.createCheckoutSession).toHaveBeenCalledWith(
+        expect.objectContaining({ providerCustomerId: undefined, currency: 'EUR' }),
       );
     });
 
@@ -406,7 +455,88 @@ describe('BillingService', () => {
       await expect(service.getUserPlan('user-1')).resolves.toBe('free');
     });
 
-    it('retains paid access while active with cancelAtPeriodEnd set (cancellation scheduled, not yet effective)', async () => {
+    it.each(['active', 'trialing'] as const)(
+      'ends scheduled %s access at the boundary even before webhook delivery',
+      async (status) => {
+        const end = new Date('2030-01-01T00:00:00Z');
+        const sub = mockSub('pro', status, { cancelAtPeriodEnd: true, currentPeriodEnd: end });
+        mockSubscriptionRepo.findOneBy.mockResolvedValue(sub);
+        mockCvRepo.count.mockResolvedValue(1);
+        stubUsageCounts({ analyses: 2 });
+        const clock = jest.spyOn(Date, 'now').mockReturnValue(end.getTime() - 1);
+        try {
+          await expect(service.getUserPlan('user-1')).resolves.toBe('pro');
+          clock.mockReturnValue(end.getTime());
+          await expect(service.getUserPlan('user-1')).resolves.toBe('free');
+          await expect(service.canPerformAction('user-1', 'analyse')).resolves.toBe(false);
+          clock.mockReturnValue(end.getTime() + 1);
+          await expect(service.getUsageSummary('clerk-1')).resolves.toMatchObject({
+            plan: 'free',
+            usage: { builderCvs: { used: 1, remaining: 0 } },
+          });
+          await expect(service.createCheckoutSession('clerk-1', 'pro_monthly')).rejects.toThrow(
+            ForbiddenException,
+          );
+          expect(mockSubscriptionRepo.update).not.toHaveBeenCalled();
+          expect(mockStripeProvider.createCheckoutSession).not.toHaveBeenCalled();
+        } finally {
+          clock.mockRestore();
+        }
+      },
+    );
+
+    it('limits prepaid Pro to the paid interval without a cancellation webhook', async () => {
+      const pass = mockSub('pro', 'active', {
+        billingCycle: 'one_time',
+        currentPeriodStart: new Date(1000),
+        currentPeriodEnd: new Date(2000),
+      });
+      mockSubscriptionRepo.findOneBy.mockResolvedValue(pass);
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(999);
+      try {
+        await expect(service.getUserPlan('user-1')).resolves.toBe('free');
+        clock.mockReturnValue(1000);
+        await expect(service.getUserPlan('user-1')).resolves.toBe('pro');
+        clock.mockReturnValue(2000);
+        await expect(service.getUserPlan('user-1')).resolves.toBe('free');
+        mockCvRepo.count.mockResolvedValue(1);
+        stubUsageCounts({ analyses: 2 });
+        await expect(service.getUsageSummary('clerk-1')).resolves.toMatchObject({
+          plan: 'free',
+          usage: { builderCvs: { used: 1, remaining: 0 } },
+        });
+        expect(mockSubscriptionRepo.update).not.toHaveBeenCalled();
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
+    it.each([
+      { currentPeriodStart: null },
+      { currentPeriodEnd: null },
+      { currentPeriodEnd: new Date(NaN) },
+      { status: 'trialing' },
+      { status: 'cancelled' },
+    ])('denies incomplete or inactive prepaid access %p', async (override) => {
+      mockSubscriptionRepo.findOneBy.mockResolvedValue(
+        mockSub('pro', 'active', {
+          billingCycle: 'one_time',
+          currentPeriodStart: new Date(0),
+          currentPeriodEnd: new Date('2100-01-01'),
+          ...override,
+        }),
+      );
+      await expect(service.getUserPlan('user-1')).resolves.toBe('free');
+    });
+
+    it('keeps paid access during a delayed ordinary renewal', async () => {
+      mockSubscriptionRepo.findOneBy.mockResolvedValue(
+        mockSub('pro', 'active', { cancelAtPeriodEnd: false, currentPeriodEnd: new Date(0) }),
+      );
+      await expect(service.getUserPlan('user-1')).resolves.toBe('pro');
+    });
+
+    it('retains active access when the scheduled end is unknown', async () => {
       mockSubscriptionRepo.findOneBy.mockResolvedValue(
         mockSub('pro', 'active', { cancelAtPeriodEnd: true }),
       );
@@ -746,6 +876,18 @@ describe('BillingService', () => {
       await service.handleWebhook('STRIPE', Buffer.from('{}'), 'sig');
     }
 
+    it('rejects a different provider on the Stripe webhook before mutation', async () => {
+      await expect(
+        fireEvent({
+          provider: 'AZAMPAY',
+          type: 'subscription.cancelled',
+          providerCustomerId: 'cus_1',
+          providerSubscriptionId: 'sub_1',
+        }),
+      ).rejects.toThrow('Webhook provider mismatch');
+      expect(mockSubscriptionRepo.update).not.toHaveBeenCalled();
+    });
+
     it('subscription.activated upserts a new row keyed by userId', async () => {
       await fireEvent({
         type: 'subscription.activated',
@@ -990,7 +1132,7 @@ describe('BillingService', () => {
       });
 
       expect(mockSubscriptionRepo.update).toHaveBeenCalledWith(
-        { providerCustomerId: 'cus_1', providerSubscriptionId: 'sub_1' },
+        { provider: 'STRIPE', providerCustomerId: 'cus_1', providerSubscriptionId: 'sub_1' },
         expect.objectContaining({ providerMetadata: { billingProduct: 'pro_annual' } }),
       );
     });
@@ -1021,7 +1163,7 @@ describe('BillingService', () => {
       });
 
       expect(mockSubscriptionRepo.update).toHaveBeenCalledWith(
-        { providerCustomerId: 'cus_1', providerSubscriptionId: 'sub_1' },
+        { provider: 'STRIPE', providerCustomerId: 'cus_1', providerSubscriptionId: 'sub_1' },
         expect.objectContaining({
           plan: 'pro',
           status: 'active',
@@ -1042,7 +1184,7 @@ describe('BillingService', () => {
       });
 
       expect(mockSubscriptionRepo.update).toHaveBeenCalledWith(
-        { providerCustomerId: 'cus_1', providerSubscriptionId: 'sub_1' },
+        { provider: 'STRIPE', providerCustomerId: 'cus_1', providerSubscriptionId: 'sub_1' },
         { cancelAtPeriodEnd: true },
       );
     });
@@ -1059,7 +1201,7 @@ describe('BillingService', () => {
       });
 
       expect(mockSubscriptionRepo.update).toHaveBeenCalledWith(
-        { providerCustomerId: 'cus_1', providerSubscriptionId: 'sub_current' },
+        { provider: 'STRIPE', providerCustomerId: 'cus_1', providerSubscriptionId: 'sub_current' },
         { status: 'active' },
       );
 
@@ -1078,7 +1220,7 @@ describe('BillingService', () => {
       });
 
       expect(mockSubscriptionRepo.update).toHaveBeenCalledWith(
-        { providerCustomerId: 'cus_1', providerSubscriptionId: 'sub_current' },
+        { provider: 'STRIPE', providerCustomerId: 'cus_1', providerSubscriptionId: 'sub_current' },
         { status: 'cancelled', plan: 'free', cancelAtPeriodEnd: false },
       );
     });
@@ -1093,7 +1235,7 @@ describe('BillingService', () => {
       });
 
       expect(mockSubscriptionRepo.update).toHaveBeenCalledWith(
-        { providerCustomerId: 'cus_1', providerSubscriptionId: 'sub_current' },
+        { provider: 'STRIPE', providerCustomerId: 'cus_1', providerSubscriptionId: 'sub_current' },
         { status: 'past_due' },
       );
     });
@@ -1121,7 +1263,11 @@ describe('BillingService', () => {
       });
 
       expect(mockSubscriptionRepo.update).toHaveBeenCalledWith(
-        { providerCustomerId: 'cus_1', providerSubscriptionId: 'sub_old_student' },
+        {
+          provider: 'STRIPE',
+          providerCustomerId: 'cus_1',
+          providerSubscriptionId: 'sub_old_student',
+        },
         expect.anything(),
       );
       expect(mockSubscriptionRepo.update).not.toHaveBeenCalledWith(
@@ -1151,7 +1297,11 @@ describe('BillingService', () => {
       });
 
       expect(mockSubscriptionRepo.update).toHaveBeenCalledWith(
-        { providerCustomerId: 'cus_1', providerSubscriptionId: 'sub_old_student' },
+        {
+          provider: 'STRIPE',
+          providerCustomerId: 'cus_1',
+          providerSubscriptionId: 'sub_old_student',
+        },
         expect.anything(),
       );
       expect(mockSubscriptionRepo.update).not.toHaveBeenCalledWith(
@@ -1181,7 +1331,11 @@ describe('BillingService', () => {
       });
 
       expect(mockSubscriptionRepo.update).toHaveBeenCalledWith(
-        { providerCustomerId: 'cus_1', providerSubscriptionId: 'sub_old_student' },
+        {
+          provider: 'STRIPE',
+          providerCustomerId: 'cus_1',
+          providerSubscriptionId: 'sub_old_student',
+        },
         expect.anything(),
       );
       expect(mockSubscriptionRepo.update).not.toHaveBeenCalledWith(
@@ -1201,6 +1355,19 @@ describe('BillingService', () => {
       expect(mockSubscriptionRepo.update).not.toHaveBeenCalled();
     });
 
+    it('rejects a payment missing currency without guessing a denomination', async () => {
+      await expect(
+        fireEvent({
+          type: 'payment.succeeded',
+          provider: 'STRIPE',
+          providerCustomerId: 'cus_1',
+          providerPaymentId: 'in_missing_currency',
+          amountMinorUnits: 299,
+        }),
+      ).rejects.toThrow('explicit provider currency');
+      expect(mockPaymentRepo.upsert).not.toHaveBeenCalled();
+    });
+
     it('payment.succeeded records the payment and does not itself alter subscription status (recovery arrives via a paired subscription.updated event)', async () => {
       mockSubscriptionRepo.findOneBy.mockResolvedValue(mockSub('pro', 'past_due'));
 
@@ -1215,17 +1382,41 @@ describe('BillingService', () => {
         currency: 'GBP',
       });
 
+      expect(mockSubscriptionRepo.findOneBy).toHaveBeenCalledWith({
+        provider: 'STRIPE',
+        providerCustomerId: 'cus_1',
+      });
       expect(mockPaymentRepo.upsert).toHaveBeenCalledWith(
         expect.objectContaining({
           userId: 'user-1',
           providerPaymentId: 'pi_1',
           status: 'succeeded',
           amount: 999,
+          currency: 'GBP',
         }),
-        { conflictPaths: ['providerPaymentId'] },
+        { conflictPaths: ['provider', 'providerPaymentId'], skipUpdateIfNoValuesChanged: true },
       );
       expect(mockSubscriptionRepo.update).not.toHaveBeenCalled();
     });
+
+    it.each(['42P10', '08006', '23503'])(
+      'propagates unrelated payment errors %s for retry',
+      async (code) => {
+        mockSubscriptionRepo.findOneBy.mockResolvedValue(mockSub('pro', 'active'));
+        const error = Object.assign(new Error('write failed'), { code, constraint: 'other' });
+        mockPaymentRepo.upsert.mockRejectedValueOnce(error);
+        await expect(
+          fireEvent({
+            type: 'payment.succeeded',
+            provider: 'STRIPE',
+            providerCustomerId: 'cus_1',
+            providerPaymentId: 'pi_retry',
+            amountMinorUnits: 299,
+            currency: 'EUR',
+          }),
+        ).rejects.toBe(error);
+      },
+    );
 
     // Regression test: a Clerk-triggered account erasure can hard-delete the
     // user (and cascade-delete their subscription) in the narrow window
@@ -1241,6 +1432,8 @@ describe('BillingService', () => {
           new Error('insert or update on table "payments" violates foreign key constraint'),
           {
             name: 'QueryFailedError',
+            code: '23503',
+            constraint: 'FK_payments_users',
           },
         ),
       );
@@ -1299,7 +1492,7 @@ describe('BillingService', () => {
             amount: 299,
             currency: 'EUR',
           }),
-          { conflictPaths: ['providerPaymentId'] },
+          { conflictPaths: ['provider', 'providerPaymentId'], skipUpdateIfNoValuesChanged: true },
         );
       });
 

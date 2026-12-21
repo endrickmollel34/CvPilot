@@ -6,7 +6,7 @@ import { QUEUE_JOB_RETENTION } from '../../common/constants/queue-retention';
 
 @Module({
   // Registering the existing 'cv-analysis' queue gives HealthController a
-  // BullMQ-managed Redis client (queue.client) using the same REDIS_URL
+  // BullMQ-managed Redis client (queue.backend.client) using the same REDIS_URL
   // connection config already defined in AppModule's BullModule.forRootAsync
   // — no new package, no hand-rolled ioredis client. defaultJobOptions kept
   // identical to AnalysisModule's own registerQueue('cv-analysis') so

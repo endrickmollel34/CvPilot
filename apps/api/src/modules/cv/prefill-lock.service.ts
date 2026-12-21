@@ -3,7 +3,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
 import { randomUUID } from 'node:crypto';
 
-// bullmq types queue.client as its own minimal IRedisClient interface,
+// bullmq types queue.backend.client as its own minimal IRedisClient interface,
 // which omits set/eval even though the runtime value is a real ioredis
 // client — same narrow cast HealthController/AiRateLimitService already
 // use for the same reason.
@@ -88,7 +88,7 @@ export class PrefillLockService {
   }
 
   private async client(): Promise<LockRedisClient> {
-    return (await this.queue.client) as unknown as LockRedisClient;
+    return (await this.queue.backend.client) as unknown as LockRedisClient;
   }
 }
 

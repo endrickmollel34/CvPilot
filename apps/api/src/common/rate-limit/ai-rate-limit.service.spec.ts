@@ -140,9 +140,11 @@ describe('AiRateLimitService (real local Redis)', () => {
 
   it('Redis failure: checkAndRecord rejects (never silently allows) when the connection is unusable', async () => {
     const brokenQueue = {
-      client: Promise.resolve({
-        eval: () => Promise.reject(new Error('connect ECONNREFUSED 127.0.0.1:1')),
-      }),
+      backend: {
+        client: Promise.resolve({
+          eval: () => Promise.reject(new Error('connect ECONNREFUSED 127.0.0.1:1')),
+        }),
+      },
     } as unknown as Queue;
     const brokenService = new AiRateLimitService(brokenQueue);
 

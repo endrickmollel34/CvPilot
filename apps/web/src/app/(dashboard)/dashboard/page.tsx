@@ -69,6 +69,14 @@ export default async function DashboardPage({ searchParams }: Props) {
     token ? getUsage(token).catch((): UsageSummary | 'error' => 'error') : ('error' as const),
   ]);
 
+  // The usage endpoint applies the access cutoff even if Stripe's final event is late.
+  const awaitingCancellation =
+    usage !== 'error' &&
+    usage.plan === 'free' &&
+    usage.rawPlan !== 'free' &&
+    (usage.subscriptionStatus === 'active' || usage.subscriptionStatus === 'trialing') &&
+    subscription !== 'error' &&
+    !!subscription?.cancelAtPeriodEnd;
   const recentCvs = cvs.slice(0, 3);
   const recentAnalyses = analyses.filter((a) => a.status === 'done').slice(0, 3);
   const recentLetters = coverLettersRes.items
@@ -100,8 +108,12 @@ export default async function DashboardPage({ searchParams }: Props) {
         <p className="mt-1 text-sm text-gray-500">Everything you need to land your next role.</p>
       </div>
 
-      <BillingSummary subscription={subscription} />
-      <PlanUsageCard usage={usage} />
+      <BillingSummary
+        subscription={subscription}
+        awaitingCancellation={awaitingCancellation}
+        effectivePlan={usage === 'error' ? undefined : usage.plan}
+      />
+      <PlanUsageCard usage={usage} awaitingCancellation={awaitingCancellation} />
 
       {/* Stats */}
       <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-3">

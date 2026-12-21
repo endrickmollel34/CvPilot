@@ -1,0 +1,23 @@
+# The API Dockerfile builds from the monorepo root. Send only build inputs.
+**
+!package.json
+!package-lock.json
+!apps/api/package.json
+!apps/api/nest-cli.json
+!apps/api/tsconfig*.json
+!apps/api/src/**
+!packages/shared/package.json
+!packages/shared/tsconfig*.json
+!packages/shared/src/**
+!packages/typescript-config/*.json
+!packages/eslint-config/*.json
+!packages/eslint-config/*.js
+
+# Also exclude private files and test fixtures nested inside source trees.
+**/.env*
+**/*.pem
+**/*.key
+**/*.spec.ts
+**/.local-backups/**
+**/node_modules/**
+**/dist/**

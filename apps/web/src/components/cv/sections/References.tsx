@@ -1,4 +1,5 @@
 import type { CvReferenceEntry } from '@cvpilot/shared';
+import { invalidReferenceEmail } from '../builderErrors';
 
 interface EntryProps {
   entry: CvReferenceEntry;
@@ -98,6 +99,7 @@ function ReferenceEntry({
 
         {OPTIONAL_FIELDS.map(({ key, label, type, span }) => {
           const fieldId = `ref-${entry.id}-${key}`;
+          const invalid = key === 'email' && invalidReferenceEmail(entry.email);
           return (
             <div key={key} className={span ? 'sm:col-span-2' : ''}>
               <label htmlFor={fieldId} className="mb-1 block text-xs font-medium text-gray-700">
@@ -105,12 +107,19 @@ function ReferenceEntry({
               </label>
               <input
                 id={fieldId}
+                aria-invalid={invalid}
+                aria-describedby={invalid ? fieldId + '-error' : undefined}
                 type={type}
                 disabled={disabled}
                 value={entry[key] ?? ''}
                 onChange={(e) => onChange({ ...entry, [key]: e.target.value || undefined })}
                 className="w-full rounded border border-gray-300 px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:bg-gray-100"
               />
+              {invalid && (
+                <p id={fieldId + '-error'} className="mt-1 text-xs text-red-600">
+                  Enter an address like name@example.com or leave this field blank.
+                </p>
+              )}
             </div>
           );
         })}

@@ -1,3 +1,4 @@
+import { monitoringPrivacy } from '@cvpilot/shared';
 // Minimal, errors-only production monitoring (RABBIT_NOTEBOOK.md). Must be
 // imported FIRST, before any other module — main.ts does this as its very
 // first line — so the Sentry Node SDK can instrument everything else that
@@ -34,7 +35,7 @@ if (dsn) {
     // Never automatically attach cookies/IP/other PII to events — scrubbing
     // in scrubSentryEvent below is the authoritative backstop regardless,
     // but this asks the SDK's own integrations not to collect it up front.
-    sendDefaultPii: false,
+    dataCollection: monitoringPrivacy(),
     // Explicit, not just "never set": @sentry/nestjs's default integration
     // set includes LocalVariablesAsync, which (only when this flag is
     // true) captures actual local-variable VALUES at the throw site via

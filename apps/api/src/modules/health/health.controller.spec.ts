@@ -20,11 +20,11 @@ describe('HealthController', () => {
 
   const mockDataSource = { query: jest.fn() };
   const mockPing = jest.fn();
-  const mockQueue = { client: Promise.resolve({ ping: mockPing }) };
+  const mockQueue = { backend: { client: Promise.resolve({ ping: mockPing }) } };
 
   beforeEach(async () => {
     jest.clearAllMocks();
-    mockQueue.client = Promise.resolve({ ping: mockPing });
+    mockQueue.backend.client = Promise.resolve({ ping: mockPing });
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [HealthController],

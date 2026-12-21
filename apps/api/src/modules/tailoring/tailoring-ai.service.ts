@@ -1,3 +1,9 @@
+import {
+  AiBudgetError,
+  AiBudgetService,
+  LUNA,
+  LUNA_OPTIONS,
+} from '../../common/rate-limit/ai-budget.service';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
@@ -51,8 +57,8 @@ Return a JSON object with this exact structure:
   "suggestions": [
     {
       "id": "<unique id like s1, s2, ...>",
-      "section": "summary"|"workExperience"|"education"|"skills"|"languages"|"certifications",
-      "field": "<for workExperience: 'Company | Job Title'; for education: 'Institution | Degree'; null otherwise>",
+      "section": "summary"|"workExperience"|"skills"|"languages",
+      "field": "<for workExperience: 'Company | Job Title'; null otherwise>",
       "originalContent": "<exact current text to be replaced, or empty string if adding new content>",
       "suggestedContent": "<improved replacement text>",
       "evidence": "<for skills/languages only: an EXACT quote from CV_CONTENT proving the candidate already has this skill; empty string for every other section>",
@@ -65,7 +71,11 @@ Rules:
 - 0 to 10 suggestions total. Focus on HIGH and MEDIUM priority. If the CV is already a strong,
   well-matched fit and you cannot find any genuine, groundable improvement, return an empty
   suggestions array — do not invent a suggestion just to have something to return.
-- For workExperience bullets: originalContent must be the EXACT bullet text so it can be matched.
+- For workExperience bullets: originalContent must be the EXACT bullet text without a bullet marker. Never add a new bullet.
+- Leave education and certifications unchanged. Do not suggest edits to these sections.
+- Prioritize concrete edits to existing bullets matching the main responsibilities. Preserve numbers exactly.
+- Quote the existing summary exactly as originalContent. Never infer graduate status, leadership or credentials.
+- If no summary rewrite is safe, look for a useful evidence-based bullet edit. Do not add existing skills.
 - For summary: provide a complete replacement summary as suggestedContent.
 - For skills or languages: set originalContent to "" and suggestedContent to the skill/language name to add.
 - Every skill/language suggestion MUST include "evidence": an exact quote copied from CV_CONTENT (a bullet,
@@ -131,11 +141,19 @@ export class TailoringAiService {
   // configured" (unset or an obvious placeholder value), not "broken."
   private readonly anthropic?: Anthropic;
 
-  constructor(private readonly config: ConfigService) {
-    this.openai = new OpenAI({ apiKey: config.getOrThrow<string>('OPENAI_API_KEY') });
+  constructor(
+    private readonly config: ConfigService,
+    private readonly budget: AiBudgetService,
+  ) {
+    this.openai = new OpenAI({
+      maxRetries: 0,
+      apiKey: config.getOrThrow<string>('OPENAI_API_KEY'),
+    });
 
     const anthropicKey = resolveOptionalApiKey(config, 'ANTHROPIC_API_KEY');
-    this.anthropic = anthropicKey ? new Anthropic({ apiKey: anthropicKey }) : undefined;
+    this.anthropic = anthropicKey
+      ? new Anthropic({ maxRetries: 0, apiKey: anthropicKey })
+      : undefined;
   }
 
   async runTailoring(content: CvContent, jobDescription: string): Promise<TailoringAiResult> {
@@ -145,6 +163,7 @@ export class TailoringAiService {
       try {
         return await this.callOpenAI(cvText, jobDescription);
       } catch (err) {
+        if (err instanceof AiBudgetError) throw err;
         this.logger.warn(`OpenAI tailoring attempt ${attempt}/${MAX_ATTEMPTS} failed`, err);
       }
     }
@@ -160,6 +179,7 @@ export class TailoringAiService {
       try {
         return await this.callAnthropic(cvText, jobDescription);
       } catch (err) {
+        if (err instanceof AiBudgetError) throw err;
         this.logger.warn(`Anthropic tailoring attempt ${attempt}/${MAX_ATTEMPTS} failed`, err);
       }
     }
@@ -168,15 +188,16 @@ export class TailoringAiService {
   }
 
   private async callOpenAI(cvText: string, jobDescription: string): Promise<TailoringAiResult> {
-    const response = await this.openai.chat.completions.create({
-      model: 'gpt-4o',
-      temperature: 0.3,
+    const request: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming = {
+      ...LUNA_OPTIONS,
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
         { role: 'user', content: buildPrompt(cvText, jobDescription) },
       ],
-    });
+    };
+    await this.budget.reserve(request);
+    const response = await this.openai.chat.completions.create(request);
 
     const raw: unknown = JSON.parse(response.choices[0]?.message?.content ?? '{}');
     const { suggestions } = TailoringResponseSchema.parse(raw);
@@ -187,7 +208,7 @@ export class TailoringAiService {
         field: s.field ?? undefined,
         evidence: s.evidence ?? undefined,
       })),
-      modelUsed: 'gpt-4o',
+      modelUsed: LUNA,
       tokensUsed: response.usage?.total_tokens ?? 0,
     };
   }
@@ -200,13 +221,15 @@ export class TailoringAiService {
       throw new Error('Anthropic client is not configured');
     }
 
-    const response = await this.anthropic.messages.create({
+    const request: Anthropic.MessageCreateParamsNonStreaming = {
       model: 'claude-3-5-sonnet-20241022',
       max_tokens: 2048,
       temperature: 0.3,
       system: SYSTEM_PROMPT,
       messages: [{ role: 'user', content: buildPrompt(cvText, jobDescription) }],
-    });
+    };
+    await this.budget.reserve(request);
+    const response = await this.anthropic.messages.create(request);
 
     const block = response.content[0];
     if (!block || block.type !== 'text') {

@@ -58,7 +58,7 @@ export class AiRateLimitService {
     identityKey: string,
     options: AiRateLimitOptions,
   ): Promise<{ allowed: boolean; retryAfterMs: number }> {
-    const client = await this.queue.client;
+    const client = await this.queue.backend.client;
     const now = Date.now();
     // Score (now) alone isn't a valid unique ZSET member — two requests
     // landing in the same millisecond would collide and only count once.
@@ -67,7 +67,7 @@ export class AiRateLimitService {
     const member = `${now}-${randomBytes(6).toString('hex')}`;
     const key = `ai-rate-limit:${identityKey}`;
 
-    // bullmq types queue.client as its own minimal IRedisClient interface,
+    // bullmq types queue.backend.client as its own minimal IRedisClient interface,
     // which omits `eval` even though the runtime value is a real ioredis
     // client — same narrow cast HealthController already uses for `.ping`.
     const raw = await (

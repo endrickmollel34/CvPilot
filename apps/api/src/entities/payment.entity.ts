@@ -1,5 +1,6 @@
 import {
   Entity,
+  Unique,
   PrimaryGeneratedColumn,
   Column,
   CreateDateColumn,
@@ -17,6 +18,7 @@ import type {
 import type { UserEntity } from './user.entity';
 
 @Entity('payments')
+@Unique('UQ_payments_provider_payment_id', ['provider', 'providerPaymentId'])
 export class PaymentEntity {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -27,7 +29,7 @@ export class PaymentEntity {
   @Column({ name: 'provider', length: 30 })
   provider!: PaymentProviderType;
 
-  @Column({ name: 'provider_payment_id', unique: true })
+  @Column({ name: 'provider_payment_id', length: 255 })
   providerPaymentId!: string;
 
   @Column({ name: 'provider_transaction_reference', length: 255, nullable: true })
@@ -39,7 +41,7 @@ export class PaymentEntity {
   @Column({ type: 'integer' })
   amount!: number;
 
-  @Column({ length: 3, default: 'GBP' })
+  @Column({ length: 3 })
   currency!: Currency;
 
   @Column({ length: 30 })

@@ -92,7 +92,7 @@ export class UserService {
   async findByClerkId(clerkId: string): Promise<UserEntity> {
     const user = await this.userRepo.findOne({
       where: { clerkId },
-      relations: ['profile'],
+      relations: { profile: true },
     });
     if (user) return user;
 
@@ -257,7 +257,7 @@ export class UserService {
     cancellationFailure: CancellationFailureBehavior,
   ): Promise<void> {
     const sub = await this.subscriptionRepo.findOneBy({ userId });
-    if (!sub?.providerSubscriptionId || sub.status === 'cancelled') {
+    if (sub?.provider !== 'STRIPE' || !sub.providerSubscriptionId || sub.status === 'cancelled') {
       this.logger.log(
         `Account erasure: no active Stripe subscription to cancel for user ${userId}`,
       );

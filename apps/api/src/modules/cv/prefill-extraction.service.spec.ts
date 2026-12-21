@@ -1,3 +1,7 @@
+import type { AiBudgetService } from '../../common/rate-limit/ai-budget.service';
+const mockBudget = {
+  reserve: jest.fn().mockResolvedValue(undefined),
+} as unknown as AiBudgetService;
 import { ConfigService } from '@nestjs/config';
 
 import {
@@ -86,7 +90,7 @@ describe('PrefillExtractionService', () => {
       referencesAvailableUponRequest: false,
     });
 
-    const service = new PrefillExtractionService(mockConfig);
+    const service = new PrefillExtractionService(mockConfig, mockBudget);
     const result = await service.extract('irrelevant for this mock');
 
     expect(result.content.personalDetails.nationality).toBe('Tanzanian');
@@ -127,7 +131,7 @@ describe('PrefillExtractionService', () => {
       certifications: [],
     });
 
-    const service = new PrefillExtractionService(mockConfig);
+    const service = new PrefillExtractionService(mockConfig, mockBudget);
     const result = await service.extract('irrelevant for this mock');
 
     expect(result.content.education[0]?.location).toBe('London, UK');
@@ -145,7 +149,7 @@ describe('PrefillExtractionService', () => {
       referencesAvailableUponRequest: true,
     });
 
-    const service = new PrefillExtractionService(mockConfig);
+    const service = new PrefillExtractionService(mockConfig, mockBudget);
     const result = await service.extract('irrelevant for this mock');
 
     expect(result.content.referencesAvailableUponRequest).toBe(true);
@@ -162,7 +166,7 @@ describe('PrefillExtractionService', () => {
       certifications: [],
     });
 
-    const service = new PrefillExtractionService(mockConfig);
+    const service = new PrefillExtractionService(mockConfig, mockBudget);
     const result = await service.extract('irrelevant for this mock');
 
     expect(result.content.personalDetails.nationality).toBeUndefined();
@@ -222,7 +226,7 @@ describe('PrefillExtractionService', () => {
       certifications: [],
     });
 
-    const service = new PrefillExtractionService(mockConfig);
+    const service = new PrefillExtractionService(mockConfig, mockBudget);
     const result = await service.extract('irrelevant for this mock');
 
     // This fix only asks the model to stop INFERRING a title — it must not
@@ -261,7 +265,7 @@ describe('PrefillExtractionService', () => {
       certifications: [],
     });
 
-    const service = new PrefillExtractionService(mockConfig);
+    const service = new PrefillExtractionService(mockConfig, mockBudget);
     const result = await service.extract('irrelevant for this mock');
 
     expect(result.content.education[0]?.startDate).toBe('2021');
@@ -287,7 +291,7 @@ describe('PrefillExtractionService', () => {
       certifications: [],
     });
 
-    const service = new PrefillExtractionService(mockConfig);
+    const service = new PrefillExtractionService(mockConfig, mockBudget);
     const result = await service.extract('irrelevant for this mock');
 
     expect(result.content.workExperience[0]?.startDate).toBe('2024-10');
@@ -323,7 +327,7 @@ describe('PrefillExtractionService', () => {
       certifications: [],
     });
 
-    const service = new PrefillExtractionService(mockConfig);
+    const service = new PrefillExtractionService(mockConfig, mockBudget);
     const result = await service.extract('irrelevant for this mock');
 
     expect(result.content.projects).toHaveLength(1);
@@ -348,7 +352,7 @@ describe('PrefillExtractionService', () => {
       certifications: [],
     });
 
-    const service = new PrefillExtractionService(mockConfig);
+    const service = new PrefillExtractionService(mockConfig, mockBudget);
     const result = await service.extract('irrelevant for this mock');
 
     expect(result.content.projects).toEqual([]);

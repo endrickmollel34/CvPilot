@@ -14,3 +14,5 @@ export * from './cv-templates/profile-document';
 export * from './cv-templates/profile-density';
 export * from './cv-templates/template-types';
 export * from './cv-templates/format';
+export * from './sender-contact-lines';
+export * from './monitoring-privacy';

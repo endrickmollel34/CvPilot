@@ -1,3 +1,4 @@
+import { AiBudgetService } from './ai-budget.service';
 import { Module } from '@nestjs/common';
 import { BullModule } from '@nestjs/bullmq';
 
@@ -32,6 +33,7 @@ import { QUEUE_JOB_RETENTION } from '../constants/queue-retention';
     BullModule.registerQueue({ name: 'cv-analysis', defaultJobOptions: QUEUE_JOB_RETENTION }),
   ],
   providers: [
+    AiBudgetService,
     AiRateLimitService,
     AiRateLimitGuard,
     {
@@ -48,6 +50,6 @@ import { QUEUE_JOB_RETENTION } from '../constants/queue-retention';
   // reproducing the failure directly: booting the real AppModule without
   // this export throws "Nest can't resolve dependencies of the
   // AiRateLimitGuard (AiRateLimitService, ?)... in the CvModule context."
-  exports: [AiRateLimitService, AiRateLimitGuard, AI_RATE_LIMIT_OPTIONS],
+  exports: [AiBudgetService, AiRateLimitService, AiRateLimitGuard, AI_RATE_LIMIT_OPTIONS],
 })
 export class AiRateLimitModule {}

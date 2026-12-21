@@ -1,3 +1,4 @@
+import { monitoringPrivacy } from '@cvpilot/shared';
 // Next.js's own instrumentation hook (stable since Next.js 14 — no
 // experimental flag needed). RABBIT_NOTEBOOK.md — minimal, errors-only
 // production monitoring: this file handles the SERVER and EDGE runtimes;
@@ -26,7 +27,7 @@ export async function register(): Promise<void> {
       dsn,
       environment: process.env['NODE_ENV'] ?? 'development',
       tracesSampleRate: 0,
-      sendDefaultPii: false,
+      dataCollection: monitoringPrivacy(),
       beforeSend: scrubSentryEvent,
     });
   }

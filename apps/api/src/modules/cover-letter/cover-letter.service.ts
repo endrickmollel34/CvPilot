@@ -1,3 +1,11 @@
+import { countLetterWords } from './letter-word-count.util';
+import {
+  clarifyCredential,
+  hasShortLetterEvidence,
+  letterIssues,
+  trimLetterEchoes,
+  type LetterContext,
+} from './letter-quality.util';
 import {
   Injectable,
   Logger,
@@ -172,7 +180,11 @@ export class CoverLetterService extends WorkerHost {
         ? buildCvEvidenceFromContent(cv.content)
         : buildCvEvidenceFromPlainText(cvText);
 
-      const { content, modelUsed, tokensUsed } = await this.aiService.generateCoverLetter(
+      const {
+        content: draft,
+        modelUsed,
+        tokensUsed,
+      } = await this.aiService.generateCoverLetter(
         cvText,
         jobDescription,
         jobTitle,
@@ -180,6 +192,18 @@ export class CoverLetterService extends WorkerHost {
         tone,
         evidence,
       );
+
+      // Run these checks outside the provider retry loop and before recording usage.
+      const content = clarifyCredential(trimLetterEchoes(draft, cvText), cvText, jobDescription);
+      const context = { cv: cvText, job: jobDescription, title: jobTitle, employer: companyName };
+      const failureReason = inLetterRange(content, context)
+        ? letterIssues(content, cvText, jobDescription)[0]
+        : 'length';
+      if (failureReason) {
+        await this.repo.update(coverLetterId, { status: 'failed', failureReason });
+        this.eventEmitter.emit('cover-letter.failed', { coverLetterId });
+        return;
+      }
 
       // Reliability fix: the generated content/status and the durable quota
       // usage event are committed together in one short transaction — never
@@ -257,7 +281,7 @@ export class CoverLetterService extends WorkerHost {
     // letter if the source CV has since been (soft-)deleted.
     const [items, total] = await this.repo.findAndCount({
       where: { userId: user.id },
-      relations: ['cv'],
+      relations: { cv: true },
       order: { createdAt: 'DESC' },
       skip: (page - 1) * limit,
       take: limit,
@@ -270,7 +294,7 @@ export class CoverLetterService extends WorkerHost {
     const user = await this.userService.findByClerkId(clerkId);
     const letter = await this.repo.findOne({
       where: { id, userId: user.id },
-      relations: ['cv'],
+      relations: { cv: true },
     });
     if (!letter) throw new NotFoundException(`Cover letter ${id} not found`);
     return letter;
@@ -404,6 +428,7 @@ export class CoverLetterService extends WorkerHost {
       recipientTitle: letter.recipientTitle,
       companyName: letter.companyName,
       companyAddress: letter.companyAddress,
+      jobTitle: letter.jobTitle,
       content: letter.content,
     });
 
@@ -450,4 +475,10 @@ export class CoverLetterService extends WorkerHost {
       map((data) => ({ data }) as MessageEvent),
     );
   }
+}
+
+export function inLetterRange(body: string, context?: LetterContext): boolean {
+  const words = countLetterWords(body);
+  if (words < 220 || words > 450) return false;
+  return words >= 250 || (!!context && hasShortLetterEvidence(body, context));
 }

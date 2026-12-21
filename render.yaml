@@ -1,37 +1,23 @@
 # Render Blueprint — CVPilot API recovery environment (RABBIT_NOTEBOOK.md §65).
 #
-# Zero-cost: both resources below use plan: free. Render's free web service
-# requires NO payment method (confirmed via official docs before choosing
-# Render over Northflank, whose Sandbox requires one for every account).
-#
-# This replaces Railway (trial expired, project suspended) as the apps/api
-# host. PostgreSQL (Neon) and file storage (Cloudflare R2) are unaffected —
-# both are independent third-party services, never hosted on Railway, and
-# are reused here unchanged. Only compute (this API process) and the Redis
-# queue/rate-limit store move.
-#
-# Deploy steps (manual — Render account creation and GitHub repo access
-# cannot be completed without browser/OAuth access this environment doesn't
-# have): sign in to Render, "New +" → "Blueprint", connect the
-# endrickmollel34/CvPilot GitHub repo, Render reads this file automatically.
-# Every envVar below is `sync: false` — Render will prompt for each value
-# once during setup; paste from the secure local backup
-# (C:\Users\molle\CVPilot-Backups\railway-env-vars-2026-10-19.json — the
-# DATABASE_URL value is unchanged from Railway's, since Neon is independent).
-# Do not set a card on file; do not accept any paid-plan upgrade prompt.
-
+# Local launch plan only. Confirm free resources and review pending migrations before deployment.
+# Configure secrets in Render. Keep AI disabled until a daily allowance is approved.
 services:
   - name: cvpilot-api
     type: web
     runtime: docker
     plan: free
+    autoDeployTrigger: "off"
     dockerfilePath: ./apps/api/Dockerfile
     dockerContext: .
     healthCheckPath: /api/health
-    # Mirrors Railway's own preDeployCommand exactly — same WORKDIR (/app)
-    # inside the same built image, just a different platform running it.
-    preDeployCommand: cd apps/api && npm run migration:run
+    # Single API instance. Stop startup on migration failure. No paid pre-deploy hook.
+    dockerCommand: sh -c 'cd /app/apps/api && npm run migration:run && cd /app && exec node apps/api/dist/main.js'
     envVars:
+      - key: AI_MONTHLY_BUDGET_CENTS
+        value: "400"
+      - key: AI_DAILY_BUDGET_CENTS
+        value: "0"
       - key: NODE_ENV
         value: production
       - key: REDIS_URL
@@ -39,7 +25,7 @@ services:
           name: cvpilot-redis
           type: keyvalue
           property: connectionString
-      # Unchanged from Railway — Neon is independent of either host.
+      # Supply the environment-specific database only after backup and migration review.
       - key: DATABASE_URL
         sync: false
       - key: FRONTEND_URL
@@ -76,18 +62,13 @@ services:
         sync: false
       - key: CONTACT_RECIPIENT_EMAIL
         sync: false
-      # Reserved (empty) — matches CLAUDE.md's "prepared but not live" Sentry
-      # status; leave blank unless a real project DSN exists.
+      # Optional monitoring
       - key: SENTRY_DSN
         sync: false
 
   - name: cvpilot-redis
     type: keyvalue
     plan: free
-    ipAllowList:
-      # Render's own documented example for same-account service access;
-      # the Key Value instance's own connection-string password is the real
-      # access control here. Revisit if Render's dashboard offers a
-      # narrower "internal services only" option once this is set up.
-      - source: 0.0.0.0/0
-        description: allow-all (free plan; access gated by connection password)
+    # Never evict queued jobs, locks or rate limits to make room for new writes.
+    maxmemoryPolicy: noeviction
+    ipAllowList: []

@@ -23,7 +23,14 @@ export type CoverLetterStatus = 'queued' | 'processing' | 'generated' | 'failed'
 // grounding. 'other': anything else (e.g. the linked CV losing its usable
 // content between submit and processing) — rare, kept as a safe fallback
 // category rather than leaving failureReason unset for an unanticipated case.
-export type CoverLetterFailureReason = 'grounding' | 'provider_error' | 'other';
+export type CoverLetterFailureReason =
+  | 'grounding'
+  | 'coverage'
+  | 'unsupported_denial'
+  | 'repetition'
+  | 'length'
+  | 'provider_error'
+  | 'other';
 
 @Entity('cover_letters')
 export class CoverLetterEntity {

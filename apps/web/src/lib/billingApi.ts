@@ -1,4 +1,10 @@
-import type { Plan, BillingProduct, SubscriptionStatus, UsageSummary } from '@cvpilot/shared';
+import type {
+  Plan,
+  BillingCycle,
+  BillingProduct,
+  SubscriptionStatus,
+  UsageSummary,
+} from '@cvpilot/shared';
 
 import { API_BASE_URL as API_URL } from './apiUrl';
 import { throwApiError } from './apiError';
@@ -7,6 +13,7 @@ import { authFetch, type TokenSource } from './authFetch';
 export type { UsageSummary, UsageCounter, BillingProduct } from '@cvpilot/shared';
 
 export interface SubscriptionDto {
+  billingCycle?: BillingCycle;
   plan: Plan;
   status: SubscriptionStatus;
   currentPeriodEnd?: string;
@@ -15,7 +22,7 @@ export interface SubscriptionDto {
   // Student-price subscription (no current product to report, see
   // StripePaymentProvider.resolveBillingProductFromSubscription) or a Free
   // user. Display-only: never used for entitlement decisions.
-  providerMetadata?: { billingProduct?: BillingProduct };
+  providerMetadata?: { billingProduct?: BillingProduct; adjustmentKind?: 'refunded' | 'reversed' };
 }
 
 export async function createCheckoutSession(

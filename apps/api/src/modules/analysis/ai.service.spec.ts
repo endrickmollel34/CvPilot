@@ -1,3 +1,7 @@
+import { AiBudgetError, AiBudgetService } from '../../common/rate-limit/ai-budget.service';
+const mockBudget = {
+  reserve: jest.fn().mockResolvedValue(undefined),
+} as unknown as AiBudgetService;
 import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
@@ -43,7 +47,7 @@ function buildService(anthropicKeyValue: string | undefined): AiService {
     getOrThrow: mockConfig.getOrThrow,
     get: jest.fn((key: string) => (key === 'ANTHROPIC_API_KEY' ? anthropicKeyValue : undefined)),
   };
-  return new AiService(config as unknown as ConfigService);
+  return new AiService(config as unknown as ConfigService, mockBudget);
 }
 
 const VALID_SUGGESTIONS = [
@@ -96,10 +100,21 @@ describe('AiService', () => {
     jest.clearAllMocks();
 
     const module: TestingModule = await Test.createTestingModule({
-      providers: [AiService, { provide: ConfigService, useValue: mockConfig }],
+      providers: [
+        { provide: AiBudgetService, useValue: mockBudget },
+        AiService,
+        { provide: ConfigService, useValue: mockConfig },
+      ],
     }).compile();
 
     service = module.get<AiService>(AiService);
+  });
+
+  it('does not retry or switch providers when the budget blocks a call', async () => {
+    jest.mocked(mockBudget.reserve).mockRejectedValueOnce(new AiBudgetError());
+    await expect(service.runAnalysis(CV_TEXT, JOB_DESCRIPTION)).rejects.toThrow(AiBudgetError);
+    expect(mockOpenAICreate).not.toHaveBeenCalled();
+    expect(mockAnthropicCreate).not.toHaveBeenCalled();
   });
 
   it('returns the OpenAI result on the happy path — no Anthropic call', async () => {
@@ -108,7 +123,7 @@ describe('AiService', () => {
     const result = await service.runAnalysis(CV_TEXT, JOB_DESCRIPTION);
 
     expect(result.result.match_score).toBe(80);
-    expect(result.modelUsed).toBe('gpt-4o');
+    expect(result.modelUsed).toBe('gpt-6-luna');
     expect(result.tokensUsed).toBe(300);
     expect(mockOpenAICreate).toHaveBeenCalledTimes(1);
     expect(mockAnthropicCreate).not.toHaveBeenCalled();
@@ -184,7 +199,7 @@ describe('AiService', () => {
       const result = await noAnthropicService.runAnalysis(CV_TEXT, JOB_DESCRIPTION);
 
       expect(result.result.match_score).toBe(90);
-      expect(result.modelUsed).toBe('gpt-4o');
+      expect(result.modelUsed).toBe('gpt-6-luna');
       expect(mockAnthropicCreate).not.toHaveBeenCalled();
     });
   });

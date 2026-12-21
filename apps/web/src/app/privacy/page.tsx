@@ -8,7 +8,7 @@ export const metadata: Metadata = {
     'How CVPilot collects, uses, stores, and protects your information, including uploaded CV content, account data, and payment information.',
 };
 
-const LAST_UPDATED = '4 September 2026';
+const LAST_UPDATED = '17 December 2026';
 
 export default function PrivacyPage() {
   return (
@@ -49,9 +49,8 @@ export default function PrivacyPage() {
             letter.
           </li>
           <li>
-            <strong>Payment information</strong> — if you subscribe to a paid plan, billing is
-            handled by our payment processor, Stripe. CVPilot does not receive or store your full
-            card number; Stripe processes payment details directly.
+            <strong>Subscription payments.</strong> Stripe processes card payments for our euro
+            subscriptions. CVPilot does not receive or store your full card number.
           </li>
           <li>
             <strong>Contact form submissions</strong> — if you use our{' '}
@@ -61,6 +60,29 @@ export default function PrivacyPage() {
             your enquiry.
           </li>
         </ul>
+        <h3 id="tanzania-prepaid" className="mt-6 scroll-mt-24">
+          Planned mobile money payments in Tanzania
+        </h3>
+        <p>
+          <strong>Mobile money checkout is not yet available.</strong> We do not currently collect
+          wallet numbers for <a href="/terms#tanzania-prepaid">Tanzanian prepaid passes</a>.
+        </p>
+        <p>
+          If you choose a pass once checkout opens, we would send your mobile number, selected
+          wallet, amount, currency and payment reference to the payment provider to request approval
+          through your wallet operator. Enter your PIN only in your wallet&rsquo;s own prompt.
+          CVPilot will never ask for your wallet PIN or verification code.
+        </p>
+        <p>
+          We would link the pass, wallet type, amount, currency, transaction references, payment
+          status and access dates to your account. We would use these records to confirm payment,
+          prevent duplicate requests, manage access and resolve disputes, refunds or reversals. We
+          would not send your CV or job applications to the payment provider.
+        </p>
+        <p>
+          Before accepting payments, we will identify the provider and explain how long payment data
+          is kept, where it is processed and what happens to it if you delete your account.
+        </p>
       </section>
 
       <section>

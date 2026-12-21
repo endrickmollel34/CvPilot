@@ -1,3 +1,5 @@
+import { countLetterWords } from './letter-word-count.util';
+import { senderContactLines } from '@cvpilot/shared';
 import path from 'path';
 import PDFDocument from 'pdfkit';
 
@@ -31,9 +33,9 @@ const FONT_DIR = path.join(__dirname, '..', 'cv', 'assets', 'fonts');
 const FONT_REGULAR = path.join(FONT_DIR, 'LiberationSans-Regular.ttf');
 const FONT_BOLD = path.join(FONT_DIR, 'LiberationSans-Bold.ttf');
 
-// 72pt (1 inch) — a deliberately traditional business-letter margin,
-// nudged up from V2's 64pt for a more considered, less "Word default" feel.
-const MARGIN = 72;
+// A4 business letter with room for the subject and signature.
+const MARGIN = 54;
+const INK = '#000000';
 const COLOR_TEXT = '#1F2430';
 const COLOR_MUTED = '#5B6570';
 
@@ -54,6 +56,7 @@ export interface CoverLetterPdfInput {
   recipientName?: string;
   recipientTitle?: string;
   companyName?: string;
+  jobTitle?: string;
   companyAddress?: string;
   content: string;
 }
@@ -86,26 +89,6 @@ function formatLetterDate(date: Date): string {
   return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 }
 
-/** Sender (candidate) block content — name plus whatever contact/address
- *  lines are actually available. `senderAddress` (free text, split on
- *  newlines) supersedes the short `location` field when present, rather
- *  than showing both — never fabricates a missing line. */
-function buildSenderLines(input: CoverLetterPdfInput): { name?: string; rest: string[] } {
-  const name = input.candidateName?.trim() || undefined;
-  const addressLines = input.senderAddress?.trim()
-    ? input.senderAddress
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean)
-    : input.location
-      ? [input.location]
-      : [];
-  const rest = [...addressLines, input.email, input.phone].filter((l): l is string =>
-    Boolean(l && l.trim()),
-  );
-  return { name, rest };
-}
-
 export function generateCoverLetterPdf(input: CoverLetterPdfInput): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ margin: MARGIN, size: 'A4' });
@@ -123,15 +106,16 @@ export function generateCoverLetterPdf(input: CoverLetterPdfInput): Promise<Buff
     // Right-aligned within the full content width rather than a narrower
     // column: each line individually flushes right, producing a ragged-
     // left/flush-right block without needing manual column math. This is
-    // the ONLY right-aligned content in the document — the date/recipient/
+    // the ONLY right-aligned content in the document — the recipient/
     // greeting/body/closing below are all left-aligned, so sender and
     // recipient read as visually opposite, never a two-column table.
-    const { name: candidateName, rest: senderRest } = buildSenderLines(input);
+    const candidateName = input.candidateName?.trim();
+    const senderRest = senderContactLines(input);
     if (candidateName) {
       doc
         .font('Heading')
-        .fontSize(11)
-        .fillColor(COLOR_TEXT)
+        .fontSize(16)
+        .fillColor(INK)
         .text(candidateName, MARGIN, doc.y, { width: pageW, align: 'right' });
     }
     if (senderRest.length) {
@@ -141,29 +125,21 @@ export function generateCoverLetterPdf(input: CoverLetterPdfInput): Promise<Buff
         doc.text(line, MARGIN, doc.y, { width: pageW, align: 'right' });
       }
     }
-    // Gap below the letterhead area — still the clearest "section break"
-    // in the document (right-aligned identity vs. left-aligned business
-    // content), just tightened per V2.1 micro-polish review: was 2.2x
-    // line-height (~23.3pt in the common case, senderRest present),
-    // reduced to 1.2x (~10.6pt) — a ~10.6-12.7pt cut depending on which
-    // font was last active, landing in the requested "10-15pt" range
-    // without collapsing the two areas together (the date's own alignment/
-    // size/color change from the sender block already reinforces the
-    // visual break independent of whitespace alone).
-    if (candidateName || senderRest.length) doc.moveDown(1.2);
-
-    // ── Date — left ──────────────────────────────────────────────────────
+    if (candidateName || senderRest.length) doc.moveDown(0.35);
     doc
       .font('Body')
       .fontSize(10)
       .fillColor(COLOR_TEXT)
-      .text(formatLetterDate(input.date), MARGIN, doc.y, { width: pageW });
-    doc.moveDown(0.65);
+      .text(formatLetterDate(input.date), MARGIN, doc.y, { width: pageW, align: 'right' });
+    doc.y += 18;
 
     // ── Recipient block — left ──────────────────────────────────────────
     const recipientLines = [
       input.recipientName,
-      input.recipientTitle,
+      input.recipientTitle?.trim() ||
+        (!input.recipientName?.trim() && input.companyName?.trim()
+          ? 'The Hiring Manager'
+          : undefined),
       input.companyName,
       ...(input.companyAddress
         ? input.companyAddress
@@ -181,7 +157,21 @@ export function generateCoverLetterPdf(input: CoverLetterPdfInput): Promise<Buff
       doc.moveDown(1.3);
     }
 
+    if (input.jobTitle?.trim() && !/^\s*(?:re|ref|subject)\s*:/i.test(input.content)) {
+      doc
+        .font('Heading')
+        .fontSize(12)
+        .fillColor(INK)
+        .text('Application for ' + input.jobTitle.trim(), MARGIN, doc.y, { width: pageW });
+      doc.moveDown(0.85);
+    }
+
     // ── Greeting ─────────────────────────────────────────────────────────
+    const spacious =
+      countLetterWords(input.content) <= 300 &&
+      doc.y < 220 &&
+      input.content.split(/\n{2,}/).length <= 6;
+    const bodySize = spacious ? 11.5 : 10.5;
     const hasOwnGreeting = contentHasOwnGreeting(input.content);
     if (!hasOwnGreeting) {
       const greeting = input.recipientName
@@ -189,7 +179,7 @@ export function generateCoverLetterPdf(input: CoverLetterPdfInput): Promise<Buff
         : 'Dear Hiring Manager,';
       doc
         .font('Body')
-        .fontSize(10.5)
+        .fontSize(bodySize)
         .fillColor(COLOR_TEXT)
         .text(greeting, MARGIN, doc.y, { width: pageW });
       doc.moveDown(1.1);
@@ -204,10 +194,14 @@ export function generateCoverLetterPdf(input: CoverLetterPdfInput): Promise<Buff
       .map((p) => p.replace(/\s+/g, ' ').trim())
       .filter(Boolean);
 
-    doc.font('Body').fontSize(10.5).fillColor(COLOR_TEXT);
+    doc.font('Body').fontSize(bodySize).fillColor(COLOR_TEXT);
     paragraphs.forEach((paragraph, i) => {
       if (i > 0) doc.moveDown(0.9);
-      doc.text(paragraph, MARGIN, doc.y, { width: pageW, align: 'left', lineGap: 4 });
+      doc.text(paragraph, MARGIN, doc.y, {
+        width: pageW,
+        align: 'left',
+        lineGap: spacious ? 4.5 : 3,
+      });
     });
 
     // ── Closing ──────────────────────────────────────────────────────────
@@ -216,10 +210,10 @@ export function generateCoverLetterPdf(input: CoverLetterPdfInput): Promise<Buff
     // measured up front, and a fresh page is started rather than letting
     // PDFKit's natural flow split "Sincerely," from the name below it.
     if (!contentHasOwnClosing(input.content)) {
-      doc.font('Body').fontSize(10.5);
+      doc.font('Body').fontSize(bodySize);
       const bodyLineH = doc.currentLineHeight();
       const gapBeforeClosing = 1.7 * bodyLineH;
-      const signatureGap = 2.4 * bodyLineH;
+      const signatureGap = 1.4 * bodyLineH;
       const closingLabelH = doc.heightOfString('Sincerely,', { width: pageW });
 
       doc.font('Heading').fontSize(11);
@@ -238,7 +232,7 @@ export function generateCoverLetterPdf(input: CoverLetterPdfInput): Promise<Buff
 
       doc
         .font('Body')
-        .fontSize(10.5)
+        .fontSize(bodySize)
         .fillColor(COLOR_TEXT)
         .text('Sincerely,', MARGIN, doc.y, { width: pageW });
       if (candidateName) {

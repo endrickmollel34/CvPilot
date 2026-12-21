@@ -1,3 +1,7 @@
+import type { AiBudgetService } from '../../common/rate-limit/ai-budget.service';
+const mockBudget = {
+  reserve: jest.fn().mockResolvedValue(undefined),
+} as unknown as AiBudgetService;
 import { PDFParse } from 'pdf-parse';
 import { ConfigService } from '@nestjs/config';
 
@@ -208,7 +212,7 @@ describe('Prefill -> PDF, real captured model response (§47/§48)', () => {
   });
 
   it('carries the summary, all 11 Qualities, both References, education locations, and nationality all the way into a real Profile-template PDF', async () => {
-    const prefill = new PrefillExtractionService(mockConfig);
+    const prefill = new PrefillExtractionService(mockConfig, mockBudget);
     const { content } = await prefill.extract(
       'irrelevant — OpenAI call is mocked to replay the real captured response above',
     );
@@ -263,7 +267,7 @@ describe('Prefill -> PDF, real captured model response (§47/§48)', () => {
     // part of this fix). The reported bug's own exports (`Alex_Johnson
     // (34).pdf`/`(35).pdf`) were NOT the Profile template, so this is the
     // realistic before/after comparison for those exact exports.
-    const prefill = new PrefillExtractionService(mockConfig);
+    const prefill = new PrefillExtractionService(mockConfig, mockBudget);
     const { content } = await prefill.extract(
       'irrelevant — OpenAI call is mocked to replay the real captured response above',
     );

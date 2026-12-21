@@ -55,6 +55,11 @@ export class BillingService {
     product: BillingProduct,
     providerType: PaymentProviderType = 'STRIPE',
   ): Promise<{ url: string | null }> {
+    // This coordinator freezes Stripe price IDs and EUR terms. A mobile money
+    // collection must never inherit that checkout path or its customer IDs.
+    if (providerType !== 'STRIPE') {
+      throw new BadRequestException('This checkout only supports Stripe.');
+    }
     this.getProvider(providerType);
     const user = await this.userService.findByClerkId(clerkId);
     const sub = await this.subscriptionRepo.findOneBy({ userId: user.id });
@@ -73,9 +78,9 @@ export class BillingService {
     return this.checkoutCoordinator.checkout(
       {
         userId: user.id,
-        providerCustomerId: sub?.providerCustomerId,
+        providerCustomerId: sub?.provider === providerType ? sub.providerCustomerId : undefined,
         product,
-        currency: 'GBP',
+        currency: 'EUR',
         successUrl: `${process.env['FRONTEND_URL'] ?? ''}/dashboard?checkout=success`,
         cancelUrl: `${process.env['FRONTEND_URL'] ?? ''}/dashboard?checkout=cancelled`,
       },
@@ -94,7 +99,7 @@ export class BillingService {
 
     const user = await this.userService.findByClerkId(clerkId);
     const sub = await this.subscriptionRepo.findOneBy({ userId: user.id });
-    if (!sub?.providerCustomerId) {
+    if (!sub?.providerCustomerId || sub.provider !== providerType) {
       throw new NotFoundException('No active subscription found');
     }
 
@@ -248,6 +253,7 @@ export class BillingService {
     const provider = this.getProvider(providerType);
     const event = await provider.verifyAndParseWebhook({ rawBody, signature });
     if (!event) return;
+    if (event.provider !== providerType) throw new BadRequestException('Webhook provider mismatch');
     await this.applyBillingEvent(event);
   }
 
@@ -390,6 +396,7 @@ export class BillingService {
 
     await this.subscriptionRepo.update(
       {
+        provider: event.provider,
         providerCustomerId: event.providerCustomerId,
         providerSubscriptionId: event.providerSubscriptionId,
       },
@@ -424,6 +431,7 @@ export class BillingService {
 
     await this.subscriptionRepo.update(
       {
+        provider: event.provider,
         providerCustomerId: event.providerCustomerId,
         providerSubscriptionId: event.providerSubscriptionId,
       },
@@ -452,11 +460,12 @@ export class BillingService {
   private static readonly PAYMENT_SUBSCRIPTION_RETRY_DELAYS_MS = [250, 500, 1000, 2000, 4000];
 
   private async findSubscriptionForPaymentWithRetry(
+    provider: PaymentProviderType,
     providerCustomerId: string,
   ): Promise<SubscriptionEntity | null> {
     const delays = BillingService.PAYMENT_SUBSCRIPTION_RETRY_DELAYS_MS;
     for (let attempt = 0; attempt <= delays.length; attempt++) {
-      const sub = await this.subscriptionRepo.findOneBy({ providerCustomerId });
+      const sub = await this.subscriptionRepo.findOneBy({ provider, providerCustomerId });
       if (sub) return sub;
       if (attempt < delays.length) {
         await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
@@ -467,8 +476,14 @@ export class BillingService {
 
   private async onPaymentSucceeded(event: InternalBillingEvent): Promise<void> {
     if (!event.providerPaymentId || !event.providerCustomerId) return;
+    if (!event.currency || !/^[A-Z]{3}$/.test(event.currency)) {
+      throw new Error('Payment requires an explicit provider currency.');
+    }
 
-    const sub = await this.findSubscriptionForPaymentWithRetry(event.providerCustomerId);
+    const sub = await this.findSubscriptionForPaymentWithRetry(
+      event.provider,
+      event.providerCustomerId,
+    );
     if (!sub) {
       // Exhausted the bounded retry above — genuinely not here yet (or
       // never will be). Throw, not return: see this method's own doc
@@ -490,12 +505,15 @@ export class BillingService {
           providerTransactionReference: event.providerTransactionReference,
           paymentMethod: event.paymentMethod,
           amount: event.amountMinorUnits ?? 0,
-          currency: event.currency ?? 'GBP',
+          currency: event.currency,
           status: 'succeeded',
         },
-        { conflictPaths: ['providerPaymentId'] },
+        { conflictPaths: ['provider', 'providerPaymentId'], skipUpdateIfNoValuesChanged: true },
       );
     } catch (err) {
+      // Propagate other errors (including a missing conflict constraint) for retry.
+      const dbError = err as { code?: string; constraint?: string };
+      if (dbError?.code !== '23503' || dbError.constraint !== 'FK_payments_users') throw err;
       // A Clerk-triggered account erasure (UserService.deleteByClerkId) can
       // hard-delete this user — and cascade-delete `sub` with it — in the
       // narrow window between the findOneBy above and this insert, since
@@ -528,6 +546,7 @@ export class BillingService {
 
     await this.subscriptionRepo.update(
       {
+        provider: event.provider,
         providerCustomerId: event.providerCustomerId,
         providerSubscriptionId: event.providerSubscriptionId,
       },
@@ -553,11 +572,8 @@ export class BillingService {
 //   - pro/student + past_due                         → free (until resolved)
 //   - pro/student + incomplete                        → free (until resolved)
 //   - pro/student + cancelled                        → free
-//   - active + cancelAtPeriodEnd: true                → pro/student — Stripe
-//     keeps `status: 'active'` for the rest of the paid period even after a
-//     cancellation is scheduled, only moving away from 'active' once the
-//     subscription is actually deleted, so this falls out of the
-//     `status === 'active'` case with no separate check needed.
+//   - Scheduled cancellation caps active/trialing access at the known end.
+//     Ordinary renewals and rows without an end still follow provider status.
 //
 // This never mutates the stored row — it's a pure read-time projection, so
 // getSubscription() (used for dashboard display) keeps returning the real,
@@ -572,8 +588,40 @@ function toUsageCounter(used: number, limit: number): UsageCounter {
   return { used, limit, remaining: Math.max(limit - used, 0) };
 }
 
-function resolveEffectivePlan(sub: Pick<SubscriptionEntity, 'plan' | 'status'> | null): Plan {
+function resolveEffectivePlan(
+  sub: Pick<
+    SubscriptionEntity,
+    | 'plan'
+    | 'status'
+    | 'billingCycle'
+    | 'cancelAtPeriodEnd'
+    | 'currentPeriodStart'
+    | 'currentPeriodEnd'
+  > | null,
+): Plan {
   if (!sub || sub.plan === 'free') return 'free';
+  // Prepaid access has no renewal webhook. Require a valid paid interval.
+  if (sub.billingCycle === 'one_time') {
+    const now = Date.now();
+    const { currentPeriodStart: start, currentPeriodEnd: end } = sub;
+    if (
+      sub.status !== 'active' ||
+      !start ||
+      !end ||
+      !(start.getTime() <= now && now < end.getTime())
+    ) {
+      return 'free';
+    }
+  }
+  // The deletion webhook can arrive late. Keep the checkout guard independent
+  // until the provider confirms termination, to avoid duplicate subscriptions.
+  if (
+    sub.cancelAtPeriodEnd &&
+    sub.currentPeriodEnd &&
+    sub.currentPeriodEnd.getTime() <= Date.now()
+  ) {
+    return 'free';
+  }
 
   // Legacy compatibility: Student was removed as a Plan value, but an
   // existing DB row can still literally contain the old 'student' string

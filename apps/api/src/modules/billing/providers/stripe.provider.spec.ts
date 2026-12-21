@@ -21,9 +21,11 @@ const mockSubscriptionsCancel = jest.fn();
 // customer.subscription.updated event, so every test for that event type
 // must mock this, not just the webhook payload.
 const mockSubscriptionsRetrieve = jest.fn();
+const mockPriceRetrieve = jest.fn();
 
 jest.mock('stripe', () =>
   jest.fn().mockImplementation(() => ({
+    prices: { retrieve: (...args: unknown[]) => mockPriceRetrieve(...args) },
     checkout: {
       sessions: {
         create: (...args: unknown[]) => mockCheckoutSessionsCreate(...args),
@@ -100,7 +102,7 @@ async function buildProvider(config: {
 const CHECKOUT_PARAMS = {
   userId: 'user-1',
   product: 'pro_monthly' as const,
-  currency: 'GBP' as const,
+  currency: 'EUR' as const,
   successUrl: 'https://app.example.com/dashboard?checkout=success',
   cancelUrl: 'https://app.example.com/dashboard?checkout=cancelled',
 };
@@ -108,6 +110,91 @@ const CHECKOUT_PARAMS = {
 describe('StripePaymentProvider', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+  });
+
+  describe('production launch guard', () => {
+    const config = { NODE_ENV: 'production', STRIPE_SECRET_KEY: 'rk_live_fixture' };
+    const annual = {
+      livemode: true,
+      active: true,
+      currency: 'eur',
+      unit_amount: 7999,
+      type: 'recurring',
+      billing_scheme: 'per_unit',
+      recurring: { interval: 'year', interval_count: 1, usage_type: 'licensed' },
+    };
+    it.each(['sk_test_fixture', 'rk_test_fixture'])('blocks production with %s', async (key) => {
+      const provider = await buildProvider(makeConfig({ ...config, STRIPE_SECRET_KEY: key }));
+      await expect(provider.createCheckoutSession(CHECKOUT_PARAMS)).rejects.toThrow(
+        ServiceUnavailableException,
+      );
+      expect(mockPriceRetrieve).not.toHaveBeenCalled();
+      expect(mockCheckoutSessionsCreate).not.toHaveBeenCalled();
+    });
+    it('rejects a signed test event before mapping it', async () => {
+      const provider = await buildProvider(makeConfig(config));
+      mockWebhooksConstructEvent.mockReturnValueOnce({
+        livemode: false,
+        type: 'invoice.payment_succeeded',
+      });
+      await expect(
+        provider.verifyAndParseWebhook({ rawBody: Buffer.from('{}'), signature: 'fixture' }),
+      ).rejects.toThrow('mode mismatch');
+    });
+    it.each([
+      { active: false },
+      { livemode: false },
+      { currency: 'gbp' },
+      { unit_amount: 7998 },
+      { recurring: { ...annual.recurring, interval_count: 2 } },
+      { recurring: { ...annual.recurring, interval: 'month' } },
+      { recurring: { ...annual.recurring, usage_type: 'metered' } },
+    ])('blocks incorrect annual pricing %j', async (change) => {
+      const provider = await buildProvider(makeConfig(config));
+      mockPriceRetrieve.mockResolvedValueOnce({ ...annual, ...change });
+      await expect(
+        provider.createCheckoutSession({ ...CHECKOUT_PARAMS, product: 'pro_annual' }),
+      ).rejects.toThrow(ServiceUnavailableException);
+      expect(mockCheckoutSessionsCreate).not.toHaveBeenCalled();
+    });
+    it('checks both pinned monthly prices before creating a session', async () => {
+      const provider = await buildProvider(makeConfig(config));
+      mockPriceRetrieve
+        .mockResolvedValueOnce({ ...annual, unit_amount: 299, type: 'one_time', recurring: null })
+        .mockResolvedValueOnce({
+          ...annual,
+          unit_amount: 1499,
+          recurring: { ...annual.recurring, interval: 'month' },
+        });
+      mockCheckoutSessionsCreate.mockResolvedValueOnce({ id: 'fixture', url: null });
+      await provider.createCheckoutSession({
+        ...CHECKOUT_PARAMS,
+        priceIds: ['price_a', 'price_b'],
+      });
+      expect(mockPriceRetrieve.mock.calls).toEqual([['price_a'], ['price_b']]);
+      expect(mockCheckoutSessionsCreate).toHaveBeenCalledTimes(1);
+    });
+    it('permits the exact annual price with a live secret key', async () => {
+      const provider = await buildProvider(
+        makeConfig({ ...config, STRIPE_SECRET_KEY: 'sk_live_fixture' }),
+      );
+      mockPriceRetrieve.mockResolvedValueOnce(annual);
+      mockCheckoutSessionsCreate.mockResolvedValueOnce({ id: 'fixture', url: null });
+      await provider.createCheckoutSession({ ...CHECKOUT_PARAMS, product: 'pro_annual' });
+      expect(mockCheckoutSessionsCreate).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('allows Free startup with all Stripe settings absent and rejects paid requests locally', async () => {
+    const provider = await buildProvider({
+      get: jest.fn((key) => (key === 'NODE_ENV' ? 'production' : undefined)),
+      getOrThrow: jest.fn(),
+    });
+    await expect(provider.createCheckoutSession(CHECKOUT_PARAMS)).rejects.toThrow(
+      /not configured.*STRIPE_\*/,
+    );
+    expect(mockCheckoutSessionsCreate).not.toHaveBeenCalled();
+    expect(mockPriceRetrieve).not.toHaveBeenCalled();
   });
 
   // ─── Configuration guard ────────────────────────────────────────────────────

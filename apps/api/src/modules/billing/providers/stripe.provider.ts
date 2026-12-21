@@ -37,29 +37,31 @@ export class StripePaymentProvider implements PaymentProvider {
   // simply has no legacy subscribers to account for.
   private readonly legacyStudentPriceId: string | undefined;
   private readonly stripeConfigured: boolean;
+  private readonly production: boolean;
 
   constructor(private readonly config: ConfigService) {
-    const secretKey = this.config.getOrThrow<string>('STRIPE_SECRET_KEY');
-    const webhookSecret = this.config.getOrThrow<string>('STRIPE_WEBHOOK_SECRET');
-    const introPriceId = this.config.getOrThrow<string>('STRIPE_PRICE_PRO_MONTHLY_INTRO');
-    const monthlyPriceId = this.config.getOrThrow<string>('STRIPE_PRICE_PRO_MONTHLY');
-    const annualPriceId = this.config.getOrThrow<string>('STRIPE_PRICE_PRO_ANNUAL');
+    // Missing billing configuration must not prevent the Free plan from loading.
+    const secretKey = this.config.get<string>('STRIPE_SECRET_KEY') ?? '';
+    const webhookSecret = this.config.get<string>('STRIPE_WEBHOOK_SECRET') ?? '';
+    const introPriceId = this.config.get<string>('STRIPE_PRICE_PRO_MONTHLY_INTRO') ?? '';
+    const monthlyPriceId = this.config.get<string>('STRIPE_PRICE_PRO_MONTHLY') ?? '';
+    const annualPriceId = this.config.get<string>('STRIPE_PRICE_PRO_ANNUAL') ?? '';
 
-    this.stripeConfigured = ![
-      secretKey,
-      webhookSecret,
-      introPriceId,
-      monthlyPriceId,
-      annualPriceId,
-    ].some((v) => v.includes('placeholder'));
-    if (!this.stripeConfigured) {
-      this.logger.warn(
-        'STRIPE_* env vars are placeholders — billing requests will be rejected with a clear ' +
-          'error until real Stripe test-mode credentials are configured in apps/api/.env.',
+    this.production = this.config.get<string>('NODE_ENV') === 'production';
+    const modeAllowed = !this.production || /^(sk|rk)_live_\S+$/.test(secretKey);
+    this.stripeConfigured =
+      modeAllowed &&
+      ![secretKey, webhookSecret, introPriceId, monthlyPriceId, annualPriceId].some(
+        (v) => !v.trim() || v.includes('placeholder'),
       );
+    if (!this.stripeConfigured) {
+      this.logger.warn('Stripe billing disabled. Check credentials and environment mode.');
     }
 
-    this.stripe = new Stripe(secretKey, { timeout: 15000, maxNetworkRetries: 1 });
+    this.stripe = new Stripe(this.stripeConfigured ? secretKey : 'disabled', {
+      timeout: 15000,
+      maxNetworkRetries: 1,
+    });
     this.introPriceId = introPriceId;
     this.productToPriceId = { pro_monthly: monthlyPriceId, pro_annual: annualPriceId };
     this.legacyStudentPriceId = resolveOptionalApiKey(this.config, 'STRIPE_PRICE_STUDENT_MONTHLY');
@@ -69,6 +71,40 @@ export class StripePaymentProvider implements PaymentProvider {
     params: CheckoutSessionParams,
   ): Promise<{ url: string | null; id: string }> {
     this.ensureConfigured();
+
+    if (this.production) {
+      const ids = params.priceIds ?? this.checkoutPriceIds(params.product);
+      const expected =
+        params.product === 'pro_monthly'
+          ? ([
+              [299, null],
+              [1499, 'month'],
+            ] as const)
+          : ([[7999, 'year']] as const);
+      if (ids.length !== expected.length)
+        throw new ServiceUnavailableException('Checkout pricing unavailable.');
+      await Promise.all(
+        ids.map(async (id, index) => {
+          const price = await this.stripe.prices.retrieve(id);
+          const [amount, interval] = expected[index]!;
+          if (
+            !price.livemode ||
+            !price.active ||
+            price.currency !== 'eur' ||
+            price.billing_scheme !== 'per_unit' ||
+            price.unit_amount !== amount ||
+            (interval === null
+              ? price.type !== 'one_time' || price.recurring !== null
+              : price.type !== 'recurring' ||
+                price.recurring?.interval !== interval ||
+                price.recurring.interval_count !== 1 ||
+                price.recurring.usage_type !== 'licensed')
+          ) {
+            throw new ServiceUnavailableException('Checkout pricing unavailable.');
+          }
+        }),
+      );
+    }
 
     const sessionParams: Stripe.Checkout.SessionCreateParams = {
       mode: 'subscription',
@@ -205,6 +241,9 @@ export class StripePaymentProvider implements PaymentProvider {
       );
       throw new BadRequestException('Invalid Stripe webhook signature');
     }
+    if (this.production && event.livemode !== true) {
+      throw new BadRequestException('Stripe event mode mismatch');
+    }
     return this.mapStripeEvent(event);
   }
 
@@ -216,8 +255,7 @@ export class StripePaymentProvider implements PaymentProvider {
   private ensureConfigured(): void {
     if (!this.stripeConfigured) {
       throw new ServiceUnavailableException(
-        'Payments are not configured for this environment. Set real STRIPE_* test-mode ' +
-          'values in apps/api/.env to enable checkout.',
+        'Payments are not configured for this environment. Check STRIPE_* settings.',
       );
     }
   }
@@ -255,7 +293,7 @@ export class StripePaymentProvider implements PaymentProvider {
               currentPeriodEnd: new Date(periodEndSeconds * 1000),
             }),
           paymentMethod: 'CARD',
-          currency: (session.currency?.toUpperCase() as Currency) ?? 'GBP',
+          currency: session.currency?.toUpperCase() as Currency | undefined,
           metadata: {
             internalUserId: session.metadata?.['internalUserId'],
             sessionId: session.id,
@@ -360,7 +398,7 @@ export class StripePaymentProvider implements PaymentProvider {
           paymentStatus: 'succeeded',
           paymentMethod: 'CARD',
           amountMinorUnits: invoice.amount_paid,
-          currency: (invoice.currency?.toUpperCase() as Currency) ?? 'GBP',
+          currency: invoice.currency?.toUpperCase() as Currency | undefined,
         };
       }
 

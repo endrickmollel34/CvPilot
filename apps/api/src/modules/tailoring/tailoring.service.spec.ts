@@ -341,7 +341,7 @@ describe('TailoringService', () => {
       expect(mockRepo.find).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { userId: 'user-1' },
-          relations: ['masterCv', 'tailoredCv'],
+          relations: { masterCv: true, tailoredCv: true },
         }),
       );
     });
@@ -417,7 +417,7 @@ describe('TailoringService', () => {
 
       expect(mockRepo.findOne).toHaveBeenCalledWith({
         where: { id: 'tailor-1', userId: 'user-1' },
-        relations: ['masterCv', 'tailoredCv'],
+        relations: { masterCv: true, tailoredCv: true },
       });
     });
 
@@ -460,7 +460,7 @@ describe('TailoringService', () => {
 
       expect(mockRepo.findOne).toHaveBeenCalledWith({
         where: { id: 'tailor-1', userId: 'user-1' },
-        relations: ['masterCv', 'tailoredCv'],
+        relations: { masterCv: true, tailoredCv: true },
       });
       expect(mockRepo.delete).toHaveBeenCalledWith('tailor-1');
     });
@@ -828,7 +828,7 @@ describe('TailoringService', () => {
           id: 'x4',
           section: 'workExperience',
           field: 'Acme | Engineer',
-          originalContent: 'Built APIs',
+          originalContent: 'Built REST APIs',
           suggestedContent: 'Built REST APIs serving 50k rpm',
           reason: 'Adds quantifiable impact.',
           priority: 'MEDIUM',
@@ -856,13 +856,8 @@ describe('TailoringService', () => {
       };
       const ids = saved.suggestions.map((s) => s.id);
 
-      // Expected order:
-      //   HIGH:   workExperience (x3→skills first, then certifications, then education)
-      //           Actually: HIGH + skills(2) < HIGH + education(3) < HIGH + certifications(5)
-      //           x3 (HIGH/skills=2), x5 (HIGH/education=3), x1 (HIGH/certifications=5)
-      //   MEDIUM: x4 (MEDIUM/workExperience=1)
-      //   LOW:    x2 (LOW/summary=0)
-      expect(ids).toEqual(['x3', 'x5', 'x1', 'x4', 'x2']);
+      // Unsupported education and certification edits cannot be applied.
+      expect(ids).toEqual(['x3', 'x4', 'x2']);
     });
 
     it('sets status to failed when AI throws', async () => {

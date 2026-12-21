@@ -1,3 +1,4 @@
+import { AiBudgetService } from './ai-budget.service';
 import {
   type CanActivate,
   type ExecutionContext,
@@ -38,6 +39,7 @@ export class AiRateLimitGuard implements CanActivate {
   private readonly logger = new Logger(AiRateLimitGuard.name);
 
   constructor(
+    private readonly budget: AiBudgetService,
     private readonly rateLimitService: AiRateLimitService,
     @Inject(AI_RATE_LIMIT_OPTIONS) private readonly options: AiRateLimitOptions,
   ) {}
@@ -58,6 +60,7 @@ export class AiRateLimitGuard implements CanActivate {
       throw new UnauthorizedException('Missing authenticated user context');
     }
 
+    this.budget.requireEnabled();
     let result: { allowed: boolean; retryAfterMs: number };
     try {
       result = await this.rateLimitService.checkAndRecord(clerkId, this.options);

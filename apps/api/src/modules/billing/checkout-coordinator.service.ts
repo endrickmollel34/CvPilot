@@ -9,6 +9,7 @@ import {
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, type EntityManager } from 'typeorm';
 import { CheckoutAttemptEntity } from '../../entities/checkout-attempt.entity';
+import { PaymentEntity } from '../../entities/payment.entity';
 import { SubscriptionEntity } from '../../entities/subscription.entity';
 import { StripePaymentProvider } from './providers/stripe.provider';
 import type {
@@ -153,6 +154,11 @@ export class CheckoutCoordinator {
     manager: EntityManager,
     userId: string,
   ): Promise<SubscriptionEntity | null> {
+    if (await manager.existsBy(PaymentEntity, { userId, provider: 'AZAMPAY', status: 'pending' })) {
+      throw new ConflictException(
+        'A mobile payment is awaiting confirmation. Check its status first.',
+      );
+    }
     const sub = await manager.getRepository(SubscriptionEntity).findOneBy({ userId });
     if (sub && sub.status !== 'cancelled') {
       throw new ForbiddenException(

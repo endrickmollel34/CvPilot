@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useDeferredValue, useEffect, useRef, useState } from 'react';
+import { senderContactLines as formatSenderLines } from '@cvpilot/shared';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@clerk/nextjs';
@@ -85,28 +86,6 @@ function contentHasOwnClosing(text: string): boolean {
   return /\b(sincerely|regards|yours faithfully|yours truly)\b/.test(tail);
 }
 
-/** Sender (candidate) contact/address lines — NOT including the name,
- *  which is rendered separately as its own, bolder line. Mirrors
- *  cover-letter-pdf.util.ts's buildSenderLines() exactly: senderAddress
- *  (free text, split on newlines) supersedes the short `location` field
- *  when present, rather than showing both. */
-function buildSenderContactLines(
-  email: string | undefined,
-  phone: string | undefined,
-  location: string | undefined,
-  senderAddress: string,
-): string[] {
-  const addressLines = senderAddress.trim()
-    ? senderAddress
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean)
-    : location
-      ? [location]
-      : [];
-  return [...addressLines, email, phone].filter((l): l is string => Boolean(l && l.trim()));
-}
-
 function formatLetterDate(iso: string | undefined): string {
   const date = iso ? new Date(iso) : new Date();
   return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -122,6 +101,18 @@ function formatLetterDate(iso: string | undefined): string {
 // unanticipated cause) falls back to the original, still-accurate-enough
 // generic wording.
 function describeCoverLetterFailure(failureReason: CoverLetterDto['failureReason']): string {
+  if (failureReason === 'coverage') {
+    return 'The draft missed a required qualification from the job description. No letter credit was used.';
+  }
+  if (failureReason === 'unsupported_denial') {
+    return 'The draft may have understated your experience. No letter credit was used.';
+  }
+  if (failureReason === 'repetition') {
+    return 'The draft repeated an example instead of developing your application. No letter credit was used.';
+  }
+  if (failureReason === 'length') {
+    return 'The draft was too long or too short to meet the letter checks. Shorter letters need a clear example and closing. No letter credit was used.';
+  }
   if (failureReason === 'grounding') {
     return "We couldn't generate a fully accurate letter for this CV and job in time. This isn't a problem with anything you entered — try regenerating.";
   }
@@ -254,7 +245,7 @@ export function CoverLetterWorkspace({ initialCvs, usage, initialLetter, prefill
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function buildPatch(): UpdateCoverLetterParams {
+  const patch = useMemo<UpdateCoverLetterParams>(() => {
     return {
       content: content.length > 0 ? content : undefined,
       jobTitle: jobTitle || undefined,
@@ -270,7 +261,17 @@ export function CoverLetterWorkspace({ initialCvs, usage, initialLetter, prefill
       // distinction this relies on.
       senderAddress: senderAddress.trim() ? senderAddress : null,
     };
-  }
+  }, [
+    content,
+    jobTitle,
+    companyName,
+    jobDescription,
+    tone,
+    recipientName,
+    recipientTitle,
+    companyAddress,
+    senderAddress,
+  ]);
 
   const letterId = letter?.id;
   const saveFn = useCallback(
@@ -286,7 +287,7 @@ export function CoverLetterWorkspace({ initialCvs, usage, initialLetter, prefill
   // behaviors (silent autosave on create, a manual button on reopen).
   // Disabled while a generation is in flight (nothing to save yet/fields
   // are locked) — see the disabled state on the fields below.
-  const saveState = useAutosave(buildPatch(), saveFn, Boolean(letter) && !isBusy);
+  const saveState = useAutosave(patch, saveFn, Boolean(letter) && !isBusy);
 
   async function handleGenerate(e: React.FormEvent) {
     e.preventDefault();
@@ -351,7 +352,7 @@ export function CoverLetterWorkspace({ initialCvs, usage, initialLetter, prefill
     setSubmitting(true);
     try {
       // Flush field edits first — regenerate reads whatever is persisted.
-      await updateCoverLetter(getToken, letter.id, buildPatch());
+      await updateCoverLetter(getToken, letter.id, patch);
       const updated = await regenerateCoverLetter(getToken, letter.id);
       setLetter(updated);
       startPolling(updated.id);
@@ -368,7 +369,7 @@ export function CoverLetterWorkspace({ initialCvs, usage, initialLetter, prefill
     setDownloading(true);
     try {
       // Flush before download so the PDF never lags behind the visible editor.
-      await updateCoverLetter(getToken, letter.id, buildPatch());
+      await updateCoverLetter(getToken, letter.id, patch);
       await downloadCoverLetterPdf(getToken, letter.id);
     } catch (err) {
       downloadError.setFromError(err, 'Download failed. Please try again.');
@@ -405,18 +406,19 @@ export function CoverLetterWorkspace({ initialCvs, usage, initialLetter, prefill
   const showClosing = !contentHasOwnClosing(deferredContent);
   const recipientLines = [
     recipientName,
-    recipientTitle,
+    recipientTitle.trim() ||
+      (!recipientName.trim() && companyName.trim() ? 'The Hiring Manager' : ''),
     companyName,
     ...(companyAddress ? companyAddress.split('\n') : []),
   ]
     .map((l) => l?.trim())
     .filter((l): l is string => Boolean(l));
-  const senderContactLines = buildSenderContactLines(
-    personalDetails?.email,
-    personalDetails?.phone,
-    personalDetails?.location,
+  const senderContactLines = formatSenderLines({
+    email: personalDetails?.email,
+    phone: personalDetails?.phone,
+    location: personalDetails?.location,
     senderAddress,
-  );
+  });
 
   const tabCls = (tab: 'edit' | 'preview') =>
     `flex-1 py-2 text-sm font-medium focus:outline-none focus:ring-1 focus:ring-inset focus:ring-indigo-500 ${
@@ -580,18 +582,19 @@ export function CoverLetterWorkspace({ initialCvs, usage, initialLetter, prefill
                 independent of which CV is selected, and never required to
                 generate/save/regenerate/preview/download a letter. */}
             <div>
-              <label className={labelCls}>Sender address (optional)</label>
+              <label className={labelCls}>Sender address (P.O. Box and region)</label>
               <textarea
                 value={senderAddress}
                 onChange={(e) => setSenderAddress(e.target.value)}
-                placeholder={'e.g. 12 Baker Street\nLondon, NW1 6XE\nUnited Kingdom'}
+                placeholder={'P.O Box 1234 Dar es Salaam'}
                 rows={3}
                 maxLength={1000}
                 disabled={isBusy}
                 className={inputCls}
               />
               <p className="mt-1 text-xs text-gray-400">
-                Only used on this letter — your CV is never changed.
+                Enter your box number followed by your region. Check your full name and email in the
+                preview. Add any missing details here. This only changes the letter.
               </p>
             </div>
 
@@ -775,36 +778,32 @@ export function CoverLetterWorkspace({ initialCvs, usage, initialLetter, prefill
             {/* Sender block — upper right. The ONLY right-aligned content
                 on the page, so it reads as visually opposite the left-
                 aligned recipient block below, never a two-column table. */}
-            {(personalDetails?.fullName || senderContactLines.length > 0) && (
-              <div className="text-right">
-                {personalDetails?.fullName && (
-                  <p className="text-[15px] font-bold text-gray-900">{personalDetails.fullName}</p>
-                )}
-                {senderContactLines.map((line, i) => (
-                  <p key={i} className="text-xs text-gray-500">
-                    {line}
-                  </p>
-                ))}
-              </div>
-            )}
-
-            {/* V2.1 micro-polish: mt-10 → mt-6 — tightens the sender-block-
-                to-date gap, mirroring cover-letter-pdf.util.ts's 2.2x →
-                1.2x line-height reduction. Only this gap changed — the
-                closing "Sincerely," gap below (also previously mt-10)
-                keeps its own separate, unrelated occurrence untouched. */}
-            <p
-              className={`text-gray-700 ${personalDetails?.fullName || senderContactLines.length > 0 ? 'mt-6' : ''}`}
-            >
-              {formatLetterDate(letter?.generatedAt ?? letter?.createdAt)}
-            </p>
+            <div className="text-right">
+              {personalDetails?.fullName && (
+                <p className="text-xl font-bold text-black">{personalDetails.fullName}</p>
+              )}
+              {senderContactLines.map((line, i) => (
+                <p key={i} className="text-sm text-gray-700">
+                  {line}
+                </p>
+              ))}
+              <p className="mt-1 text-sm text-gray-800">
+                {formatLetterDate(letter?.generatedAt ?? letter?.createdAt)}
+              </p>
+            </div>
 
             {recipientLines.length > 0 && (
-              <div className="mt-[12px] text-gray-700">
+              <div className="mt-6 text-gray-700">
                 {recipientLines.map((line, i) => (
                   <p key={i}>{line}</p>
                 ))}
               </div>
+            )}
+
+            {jobTitle.trim() && !/^\s*(?:re|ref|subject)\s*:/i.test(deferredContent) && (
+              <p className="mt-5 text-base font-bold text-black">
+                Application for {jobTitle.trim()}
+              </p>
             )}
 
             {showGreeting && (

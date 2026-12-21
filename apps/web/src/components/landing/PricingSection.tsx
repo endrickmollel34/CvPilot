@@ -4,10 +4,7 @@ import { Check } from 'lucide-react';
 import { PricingCta } from '@/components/billing/PricingCta';
 import { Reveal } from './Reveal';
 
-// Pricing data/copy is deliberately untouched from the approved pricing
-// restructure — only the surrounding card chrome is restyled here. Do not
-// change any price, period, feature bullet, or CTA label without a separate,
-// explicit pricing decision (see RABBIT_NOTEBOOK.md §1 "Pricing & Plans").
+// Keep prices, periods and feature claims aligned with the approved plans.
 const plans = [
   {
     name: 'Free',
@@ -28,7 +25,7 @@ const plans = [
     period: 'first 7 days',
     priceDetail:
       '€2.99 today. After 7 days, your subscription renews at €14.99/month unless cancelled. Cancel anytime.',
-    features: ['Unlimited CV analyses', 'Unlimited cover letters', 'Priority AI generation'],
+    features: ['Unlimited CV analyses', 'Unlimited cover letters', 'Tailor your CV to each job'],
     cta: 'Start 7-Day Pro Access',
     href: '/sign-up',
     highlight: true,

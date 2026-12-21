@@ -1,8 +1,13 @@
+import { AiBudgetService } from '../../common/rate-limit/ai-budget.service';
+const mockBudget = {
+  reserve: jest.fn().mockResolvedValue(undefined),
+} as unknown as AiBudgetService;
 import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 
 import {
+  clarifyLearningGoal,
   CoverLetterAiService,
   describeError,
   classifyCoverLetterFailure,
@@ -49,7 +54,7 @@ function buildService(anthropicKeyValue: string | undefined): CoverLetterAiServi
     getOrThrow: mockConfig.getOrThrow,
     get: jest.fn((key: string) => (key === 'ANTHROPIC_API_KEY' ? anthropicKeyValue : undefined)),
   };
-  return new CoverLetterAiService(config as unknown as ConfigService);
+  return new CoverLetterAiService(config as unknown as ConfigService, mockBudget);
 }
 
 // The exact regression scenario: a CV that establishes none of Python, Java,
@@ -131,7 +136,11 @@ describe('CoverLetterAiService', () => {
     jest.clearAllMocks();
 
     const module: TestingModule = await Test.createTestingModule({
-      providers: [CoverLetterAiService, { provide: ConfigService, useValue: mockConfig }],
+      providers: [
+        { provide: AiBudgetService, useValue: mockBudget },
+        CoverLetterAiService,
+        { provide: ConfigService, useValue: mockConfig },
+      ],
     }).compile();
 
     service = module.get<CoverLetterAiService>(CoverLetterAiService);
@@ -392,8 +401,8 @@ describe('CoverLetterAiService', () => {
     expect(prompts.enthusiastic).toMatch(/contractions are welcome/i);
     expect(prompts.enthusiastic).toMatch(/one exclamation mark/i);
 
-    // Conversational: explicitly expects contractions throughout.
-    expect(prompts.conversational).toMatch(/contractions are expected/i);
+    // Conversational: allows contractions where they sound natural.
+    expect(prompts.conversational).toMatch(/use contractions where they sound natural/i);
 
     // Professional: sits between the two, sparing rather than banned/expected.
     expect(prompts.professional).toMatch(/contractions are acceptable but used sparingly/i);
@@ -427,7 +436,7 @@ describe('CoverLetterAiService', () => {
       /never convert a listed skill into a claim of professional\/work experience/i,
     );
     expect(systemPrompt).toMatch(/never infer a soft skill, team methodology/i);
-    expect(systemPrompt).toMatch(/frame it as genuine interest or willingness to grow/i);
+    expect(systemPrompt).toMatch(/frame it as genuine interest in learning it/i);
     expect(systemPrompt).toMatch(/dynamic and innovative environment/i); // boilerplate example listed
   });
 
@@ -476,7 +485,7 @@ describe('CoverLetterAiService', () => {
     );
 
     expect(result.content).toBe(letter);
-    expect(result.modelUsed).toBe('gpt-4o');
+    expect(result.modelUsed).toBe('gpt-6-luna');
     expect(result.tokensUsed).toBe(420);
     expect(mockOpenAICreate).toHaveBeenCalledTimes(1);
     expect(mockAnthropicCreate).not.toHaveBeenCalled();
@@ -698,7 +707,7 @@ describe('CoverLetterAiService', () => {
       );
 
       expect(result.content).toBe(letter);
-      expect(result.modelUsed).toBe('gpt-4o');
+      expect(result.modelUsed).toBe('gpt-6-luna');
       expect(mockAnthropicCreate).not.toHaveBeenCalled();
     });
   });
@@ -1284,5 +1293,24 @@ describe('classifyCoverLetterFailure() (RABBIT_NOTEBOOK.md §57)', () => {
 
   it('classifies a non-Error throw as "other"', () => {
     expect(classifyCoverLetterFailure('a plain string throw')).toBe('other');
+  });
+});
+
+describe('learning goals for unverified job tools', () => {
+  const evidence = { experienceText: 'Verified attendance reports.', skillsOnlyTerms: [] };
+  const draft = 'I would welcome a practical opportunity to develop my SPSS skills.';
+  const job = 'Essential requirements: SPSS.';
+  it('removes an echo and makes future intent clear without changing other facts', () => {
+    expect(clarifyLearningGoal('The role also requires SPSS. ' + draft, evidence, job)).toBe(
+      'I am keen to learn SPSS.',
+    );
+    expect(clarifyLearningGoal(draft, { ...evidence, skillsOnlyTerms: ['SPSS'] }, job)).toBe(draft);
+    expect(clarifyLearningGoal(draft, evidence, 'Excel only')).toBe(draft);
+  });
+  it('preserves separate factual claims for the possession guard', () => {
+    const claim = 'I have professional experience with SPSS.';
+    expect(clarifyLearningGoal(draft + ' ' + claim, evidence, job)).toBe(
+      'I am keen to learn SPSS. ' + claim,
+    );
   });
 });

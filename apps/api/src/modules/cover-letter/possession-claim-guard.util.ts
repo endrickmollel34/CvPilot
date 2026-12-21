@@ -415,6 +415,9 @@ const KNOWLEDGE_CLAIM_PATTERNS: readonly RegExp[] = [
 // "further") and "develop further experience with X" (further modifying
 // the NOUN, not the verb) are unaffected and remain safely aspirational.
 const ASPIRATIONAL_OVERRIDE_PATTERNS: readonly RegExp[] = [
+  // Keep the strength adjective inside the stated learning goal. A standalone
+  // "strong understanding" still requires evidence of experience.
+  /\b(?:eager|keen|excited|hoping|looking)\s+to\s+(?:develop|build)\s+a\s+strong\s+understanding\b/i,
   /\b(interested in|keen to|eager to|excited to|hope to|hoping to|looking to|aim to|would love to|would welcome the opportunity to|look forward to)\b/i,
   // "proficiency" added in §57 — "expanding my proficiency in X" is the
   // same genuine growth-language shape as "developing my skills in X",

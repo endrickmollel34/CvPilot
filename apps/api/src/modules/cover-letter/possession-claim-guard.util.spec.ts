@@ -903,6 +903,18 @@ describe('findUnsupportedPossessionClaims()', () => {
       expect(violations).toEqual([]);
     });
 
+    it('distinguishes a learning goal from a claim of existing proficiency', () => {
+      const evidence = { experienceText: '', skillsOnlyTerms: [] };
+      const goal = 'I am eager to develop a strong understanding of Kubernetes.';
+      expect(findUnsupportedPossessionClaims(goal, evidence)).toEqual([]);
+      expect(
+        findUnsupportedPossessionClaims(
+          goal + ' I have a strong understanding of Python.',
+          evidence,
+        ).length,
+      ).toBeGreaterThan(0);
+    });
+
     it('genuine learning-intent wording ("eager to develop my understanding of X") remains exempt', () => {
       const violations = findUnsupportedPossessionClaims(
         'I am eager to develop my understanding of Kubernetes.',

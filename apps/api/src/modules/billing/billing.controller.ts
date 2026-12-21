@@ -43,8 +43,26 @@ export class BillingController {
 
   @Get('billing/subscription')
   @UseGuards(ClerkGuard)
-  getSubscription(@CurrentUser() user: { clerkId: string }) {
-    return this.billingService.getSubscription(user.clerkId);
+  async getSubscription(@CurrentUser() user: { clerkId: string }) {
+    const sub = await this.billingService.getSubscription(user.clerkId);
+    if (!sub) return null;
+    // Only expose the labels the dashboard renders. Keep reconciliation identifiers internal.
+    const product = sub.providerMetadata?.billingProduct;
+    const adjustment = sub.providerMetadata?.adjustmentKind;
+    return {
+      plan: sub.plan,
+      status: sub.status,
+      billingCycle: sub.billingCycle,
+      currentPeriodEnd: sub.currentPeriodEnd,
+      cancelAtPeriodEnd: sub.cancelAtPeriodEnd,
+      providerMetadata:
+        sub.provider === 'STRIPE' && (product === 'pro_monthly' || product === 'pro_annual')
+          ? { billingProduct: product }
+          : sub.billingCycle === 'one_time' &&
+              (adjustment === 'refunded' || adjustment === 'reversed')
+            ? { adjustmentKind: adjustment }
+            : undefined,
+    };
   }
 
   @Get('billing/usage')

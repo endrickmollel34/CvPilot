@@ -36,6 +36,7 @@ import { Certifications } from './sections/Certifications';
 import { References } from './sections/References';
 import { Qualities } from './sections/Qualities';
 import { PhotoUpload } from './PhotoUpload';
+import { referenceProblem } from './builderErrors';
 import { ProfileA4Preview } from './ProfileA4Preview';
 
 // ─── Uncertainty stripping ────────────────────────────────────────────────────
@@ -168,14 +169,14 @@ const EMPTY_CONTENT: CvContent = {
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
-function SaveIndicator({ state }: { state: SaveState }) {
+function SaveIndicator({ state, problem }: { state: SaveState; problem: string | null }) {
   if (state === 'idle') return null;
   const label: Record<SaveState, string> = {
     idle: '',
     unsaved: 'Unsaved changes',
     saving: 'Saving…',
     saved: 'Saved',
-    error: 'Save failed',
+    error: problem ?? 'Changes were not saved. Keep this tab open and check your connection.',
   };
   const cls: Record<SaveState, string> = {
     idle: '',
@@ -397,8 +398,11 @@ export function CvBuilderWorkspace({
     }
   }
 
+  const problem = referenceProblem(content.references);
   const saveFn = useCallback(
     async (c: CvContent) => {
+      const issue = referenceProblem(c.references);
+      if (issue) throw new Error(issue);
       await updateCvContent(getToken, cvId, c);
     },
     [getToken, cvId],
@@ -410,6 +414,12 @@ export function CvBuilderWorkspace({
     setDlState('downloading');
     try {
       await flushAutosave();
+    } catch {
+      // The save indicator explains why the latest changes could not be exported.
+      setDlState('idle');
+      return;
+    }
+    try {
       const name = (content.personalDetails.fullName || 'cv').replace(/\s+/g, '_');
       await downloadCvPdf(getToken, cvId, `${name}.pdf`);
       setDlState('idle');
@@ -439,10 +449,16 @@ export function CvBuilderWorkspace({
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Top bar: save indicator + download */}
       <div className="flex items-center justify-between border-b border-gray-200 bg-white px-4 py-2">
-        <SaveIndicator state={saveState} />
+        <SaveIndicator state={saveState} problem={problem} />
         <div className="flex items-center gap-3">
-          {dlState === 'error' && (
-            <span className="text-xs text-red-600">Download failed — try again</span>
+          {saveState === 'error' ? (
+            <span className="text-xs text-red-600">Save your changes before downloading.</span>
+          ) : (
+            dlState === 'error' && (
+              <span role="alert" className="text-xs text-red-600">
+                Your CV was saved, but the PDF could not be downloaded. Try Download PDF again.
+              </span>
+            )
           )}
           <button
             type="button"

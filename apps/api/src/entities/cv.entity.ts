@@ -80,7 +80,7 @@ export class CvEntity {
   isActive!: boolean;
 
   // Prefill tracking — only populated on source='prefill' CVs
-  @Column({ name: 'source_upload_cv_id', nullable: true })
+  @Column({ name: 'source_upload_cv_id', type: 'uuid', nullable: true })
   sourceUploadCvId?: string;
 
   @Column({ name: 'prefill_extracted_at', type: 'timestamptz', nullable: true })

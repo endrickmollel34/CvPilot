@@ -1,3 +1,4 @@
+import { AiBudgetError, AiBudgetService } from './ai-budget.service';
 import { HttpException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import type { ExecutionContext } from '@nestjs/common';
 
@@ -29,11 +30,24 @@ describe('AiRateLimitGuard', () => {
     return { context, setHeader };
   }
 
+  it('blocks disabled AI before quota or user rate-limit consumption', async () => {
+    const service = { checkAndRecord: jest.fn() } as unknown as AiRateLimitService;
+    const budget = {
+      requireEnabled: () => {
+        throw new AiBudgetError();
+      },
+    } as unknown as AiBudgetService;
+    const guard = new AiRateLimitGuard(budget, service, { limit: 5, windowMs: 600000 });
+    const { context } = buildContext({ clerkId: 'user_abc' });
+    await expect(guard.canActivate(context)).rejects.toThrow(AiBudgetError);
+    expect(service.checkAndRecord).not.toHaveBeenCalled();
+  });
+
   it('admits the request when the rate limit service allows it', async () => {
     const service = {
       checkAndRecord: jest.fn().mockResolvedValue({ allowed: true, retryAfterMs: 0 }),
     } as unknown as AiRateLimitService;
-    const guard = new AiRateLimitGuard(service, {
+    const guard = new AiRateLimitGuard({ requireEnabled: () => 1 } as AiBudgetService, service, {
       limit: AI_RATE_LIMIT_MAX_REQUESTS,
       windowMs: AI_RATE_LIMIT_WINDOW_MS,
     });
@@ -50,7 +64,10 @@ describe('AiRateLimitGuard', () => {
     const service = {
       checkAndRecord: jest.fn().mockResolvedValue({ allowed: false, retryAfterMs: 42500 }),
     } as unknown as AiRateLimitService;
-    const guard = new AiRateLimitGuard(service, { limit: 5, windowMs: 10 * 60 * 1000 });
+    const guard = new AiRateLimitGuard({ requireEnabled: () => 1 } as AiBudgetService, service, {
+      limit: 5,
+      windowMs: 10 * 60 * 1000,
+    });
     const { context, setHeader } = buildContext({ clerkId: 'user_abc' });
 
     await expect(guard.canActivate(context)).rejects.toThrow(HttpException);
@@ -79,7 +96,10 @@ describe('AiRateLimitGuard', () => {
     const service = {
       checkAndRecord: jest.fn().mockResolvedValue({ allowed: false, retryAfterMs: 100 }),
     } as unknown as AiRateLimitService;
-    const guard = new AiRateLimitGuard(service, { limit: 5, windowMs: 10 * 60 * 1000 });
+    const guard = new AiRateLimitGuard({ requireEnabled: () => 1 } as AiBudgetService, service, {
+      limit: 5,
+      windowMs: 10 * 60 * 1000,
+    });
     const { context, setHeader } = buildContext({ clerkId: 'user_abc' });
 
     await expect(guard.canActivate(context)).rejects.toThrow(HttpException);
@@ -91,7 +111,7 @@ describe('AiRateLimitGuard', () => {
     const service = {
       checkAndRecord: jest.fn().mockRejectedValue(new Error('connect ECONNREFUSED')),
     } as unknown as AiRateLimitService;
-    const guard = new AiRateLimitGuard(service, {
+    const guard = new AiRateLimitGuard({ requireEnabled: () => 1 } as AiBudgetService, service, {
       limit: AI_RATE_LIMIT_MAX_REQUESTS,
       windowMs: AI_RATE_LIMIT_WINDOW_MS,
     });
@@ -104,7 +124,7 @@ describe('AiRateLimitGuard', () => {
     const service = {
       checkAndRecord: jest.fn(),
     } as unknown as AiRateLimitService;
-    const guard = new AiRateLimitGuard(service, {
+    const guard = new AiRateLimitGuard({ requireEnabled: () => 1 } as AiBudgetService, service, {
       limit: AI_RATE_LIMIT_MAX_REQUESTS,
       windowMs: AI_RATE_LIMIT_WINDOW_MS,
     });
@@ -118,7 +138,7 @@ describe('AiRateLimitGuard', () => {
     const service = {
       checkAndRecord: jest.fn().mockResolvedValue({ allowed: true, retryAfterMs: 0 }),
     } as unknown as AiRateLimitService;
-    const guard = new AiRateLimitGuard(service, {
+    const guard = new AiRateLimitGuard({ requireEnabled: () => 1 } as AiBudgetService, service, {
       limit: AI_RATE_LIMIT_MAX_REQUESTS,
       windowMs: AI_RATE_LIMIT_WINDOW_MS,
     });

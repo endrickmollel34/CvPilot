@@ -1,3 +1,7 @@
+import { AiBudgetService } from '../../common/rate-limit/ai-budget.service';
+const mockBudget = {
+  reserve: jest.fn().mockResolvedValue(undefined),
+} as unknown as AiBudgetService;
 import type { TestingModule } from '@nestjs/testing';
 import { Test } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
@@ -44,7 +48,7 @@ function buildService(anthropicKeyValue: string | undefined): TailoringAiService
     getOrThrow: mockConfig.getOrThrow,
     get: jest.fn((key: string) => (key === 'ANTHROPIC_API_KEY' ? anthropicKeyValue : undefined)),
   };
-  return new TailoringAiService(config as unknown as ConfigService);
+  return new TailoringAiService(config as unknown as ConfigService, mockBudget);
 }
 
 const CONTENT: CvContent = {
@@ -105,7 +109,11 @@ describe('TailoringAiService', () => {
     jest.clearAllMocks();
 
     const module: TestingModule = await Test.createTestingModule({
-      providers: [TailoringAiService, { provide: ConfigService, useValue: mockConfig }],
+      providers: [
+        { provide: AiBudgetService, useValue: mockBudget },
+        TailoringAiService,
+        { provide: ConfigService, useValue: mockConfig },
+      ],
     }).compile();
 
     service = module.get<TailoringAiService>(TailoringAiService);
@@ -120,7 +128,7 @@ describe('TailoringAiService', () => {
     );
 
     expect(result.suggestions).toEqual([]);
-    expect(result.modelUsed).toBe('gpt-4o');
+    expect(result.modelUsed).toBe('gpt-6-luna');
     expect(result.tokensUsed).toBe(250);
     expect(mockOpenAICreate).toHaveBeenCalledTimes(1);
     expect(mockAnthropicCreate).not.toHaveBeenCalled();
@@ -251,7 +259,7 @@ describe('TailoringAiService', () => {
       );
 
       expect(result.suggestions).toEqual([]);
-      expect(result.modelUsed).toBe('gpt-4o');
+      expect(result.modelUsed).toBe('gpt-6-luna');
       expect(mockAnthropicCreate).not.toHaveBeenCalled();
     });
   });

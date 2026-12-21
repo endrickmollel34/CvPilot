@@ -8,10 +8,7 @@ import { resolveOptionalApiKey } from '../../common/utils/optional-api-key.util'
 @Injectable()
 export class NotificationService {
   private readonly logger = new Logger(NotificationService.name);
-  // Genuinely optional — email is not on any active CVPilot flow today (no
-  // caller of sendTransactional exists yet, and onAnalysisCompleted is still
-  // a TODO stub), so a missing/placeholder key must never block boot.
-  // undefined means "not configured," not "broken."
+  // Boot without email credentials. A contact submission still requires acceptance.
   private readonly resend?: Resend;
 
   constructor(private readonly config: ConfigService) {
@@ -37,18 +34,19 @@ export class NotificationService {
     replyTo?: string,
   ): Promise<void> {
     if (!this.resend) {
-      this.logger.warn(
-        `Email not sent — Resend is not configured (to: ${to}, subject: "${subject}")`,
-      );
-      return;
+      throw new Error('Email delivery is not configured');
     }
 
-    await this.resend.emails.send({
+    const { data, error } = await this.resend.emails.send({
       from: this.config.getOrThrow<string>('RESEND_FROM_EMAIL'),
       to,
       subject,
       html,
       ...(replyTo && { replyTo }),
     });
+    // Resend can resolve with an error. Keep provider details out of logs and responses.
+    if (error || !data?.id?.trim()) {
+      throw new Error('Email acceptance was not confirmed');
+    }
   }
 }

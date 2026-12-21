@@ -1,3 +1,4 @@
+import { monitoringPrivacy } from '@cvpilot/shared';
 import * as Sentry from '@sentry/nextjs';
 // @sentry/nextjs's own export surface omits these lower-level envelope/
 // transport primitives, even though they're present in @sentry/core (a
@@ -51,7 +52,7 @@ describe('Sentry instrumentation (apps/web) — end-to-end with a mocked transpo
       dsn: 'https://abc123def456abc123def456abc123@o000000.ingest.sentry.io/0000000',
       environment: 'test',
       tracesSampleRate: 0,
-      sendDefaultPii: false,
+      dataCollection: monitoringPrivacy(),
       beforeSend: scrubSentryEvent,
       transport: mockTransport,
     });

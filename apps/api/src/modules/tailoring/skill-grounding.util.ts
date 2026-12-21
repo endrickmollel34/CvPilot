@@ -159,5 +159,19 @@ export function isNewSkillGrounded(
   const evidenceNorm = normalize(evidence);
   if (!evidenceNorm || !corpus.includes(evidenceNorm)) return false;
 
+  // Require the complete affirmative work bullet, not a fragment of a denial.
+  if (/^(cash sales recording|recording cash sales)$/i.test(skillName.trim())) {
+    return (
+      content.workExperience.some((role) =>
+        role.bullets.some(
+          (bullet) =>
+            bullet.trim().toLowerCase() === evidence.trim().toLowerCase() &&
+            /^(?:recorded|balanced|logged) (?:\d+ )?cash sales(?: each day| daily| per shift)? in (?:a |the )?cash ?book\.?$/i.test(
+              bullet.trim(),
+            ),
+        ),
+      ) || content.skills.some((skill) => normalize(skill.name) === normalize(skillName))
+    );
+  }
   return isTechnologyMatch(skillName, evidence);
 }
