@@ -442,6 +442,7 @@ export class CoverLetterService extends WorkerHost {
     // upload key, access is gated entirely by the short-lived presigned
     // URL below, never by the key itself being secret (the bucket is
     // private and never served except via a presigned URL).
+    await this.r2Storage.reserveWrite(letter.userId, pdfBuffer.length);
     const r2Key = `cover-letters/${letter.userId}/${letter.id}.pdf`;
 
     await this.s3.send(

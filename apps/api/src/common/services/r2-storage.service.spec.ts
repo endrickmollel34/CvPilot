@@ -29,7 +29,11 @@ describe('R2StorageService', () => {
     jest.clearAllMocks();
 
     const module: TestingModule = await Test.createTestingModule({
-      providers: [R2StorageService, { provide: ConfigService, useValue: makeConfig() }],
+      providers: [
+        { provide: 'BullQueue_cv-parsing', useValue: {} },
+        R2StorageService,
+        { provide: ConfigService, useValue: makeConfig() },
+      ],
     }).compile();
 
     service = module.get<R2StorageService>(R2StorageService);

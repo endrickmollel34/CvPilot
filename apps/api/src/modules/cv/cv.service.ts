@@ -160,7 +160,9 @@ export class CvService {
     const safeFileName = dto.fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
     const r2ObjectKey = `pending-cvs/${user.id}/${randomUUID()}-${safeFileName}`;
 
+    await this.r2Storage.reserveWrite(user.id, dto.fileSizeBytes);
     const command = new PutObjectCommand({
+      ContentLength: dto.fileSizeBytes,
       Bucket: this.bucket,
       Key: r2ObjectKey,
       ContentType: dto.mimeType,
@@ -174,12 +176,7 @@ export class CvService {
   }
 
   /**
-   * Verified-size pending-upload flow (see the upload-hardening audit
-   * report): dto.fileSizeBytes is client-declared and was never trustworthy
-   * — a browser PUT to a presigned URL has no server-side size enforcement
-   * (the presigned PutObjectCommand only signs Bucket/Key/ContentType, never
-   * ContentLength), so a malicious client could previously claim any size
-   * ≤5 MB while actually uploading an arbitrarily large object. The pending
+   * The signed PUT binds the declared size. The pending
    * object is now HEAD-verified here — the ONLY authoritative size is
    * whatever R2 itself reports back for the bytes actually stored — before
    * it is ever promoted to a permanent key, written to the DB, or handed to
@@ -235,6 +232,7 @@ export class CvService {
     // same (already-UUID-unique) suffix the pending key was created with —
     // no new UUID is generated here — so promotion can never collide with
     // or overwrite another CV's object.
+    await this.r2Storage.reserveWrite(user.id, actualSizeBytes);
     const permanentKey = `cvs/${user.id}/${pendingKey.slice(pendingPrefix.length)}`;
     try {
       // CopySource is sent by the SDK verbatim as the x-amz-copy-source

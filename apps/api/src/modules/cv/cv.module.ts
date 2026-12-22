@@ -32,6 +32,6 @@ import { QUEUE_JOB_RETENTION } from '../../common/constants/queue-retention';
     PdfGenerationService,
     R2StorageService,
   ],
-  exports: [CvService],
+  exports: [CvService, R2StorageService],
 })
 export class CvModule {}

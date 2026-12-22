@@ -84,7 +84,7 @@ describe('CvService — confirmUpload() verified-size pending upload flow', () =
   };
   const mockPdfService = {};
   const mockPhotoService = { getPhotoBytes: jest.fn() };
-  const mockR2Storage = { deleteObject: jest.fn() };
+  const mockR2Storage = { reserveWrite: jest.fn(), deleteObject: jest.fn() };
 
   const PENDING_KEY = `pending-cvs/${MOCK_USER.id}/some-uuid-resume.pdf`;
   const PERMANENT_KEY = `cvs/${MOCK_USER.id}/some-uuid-resume.pdf`;
@@ -1070,7 +1070,7 @@ describe('CvService — deleteCv()', () => {
   };
   const mockPdfService = {};
   const mockPhotoService = { getPhotoBytes: jest.fn() };
-  const mockR2Storage = { deleteObject: jest.fn() };
+  const mockR2Storage = { reserveWrite: jest.fn(), deleteObject: jest.fn() };
 
   // DB scrub/soft-delete happens inside dataSource.transaction() (see the
   // module report's DB/R2 ordering fix) — mockManager stands in for the

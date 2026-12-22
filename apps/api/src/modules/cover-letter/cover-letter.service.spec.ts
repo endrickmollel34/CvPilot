@@ -104,7 +104,7 @@ describe('CoverLetterService', () => {
   const mockAnalysisService = { findOneForUser: jest.fn() };
   const mockAuditService = { log: jest.fn(), logTransactional: jest.fn() };
   const mockAiService = { generateCoverLetter: jest.fn() };
-  const mockR2Storage = { deleteObject: jest.fn() };
+  const mockR2Storage = { reserveWrite: jest.fn(), deleteObject: jest.fn() };
   // Reliability fix: process()'s success path now writes the generated
   // content/status and the audit usage event inside one short DB
   // transaction (see cover-letter.service.ts) — mirrors the

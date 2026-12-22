@@ -11,7 +11,7 @@ import { UserModule } from '../user/user.module';
 import { CvModule } from '../cv/cv.module';
 import { AnalysisModule } from '../analysis/analysis.module';
 import { AuditModule } from '../audit/audit.module';
-import { R2StorageService } from '../../common/services/r2-storage.service';
+
 import { AiRateLimitModule } from '../../common/rate-limit/ai-rate-limit.module';
 import { QUEUE_JOB_RETENTION } from '../../common/constants/queue-retention';
 
@@ -27,7 +27,7 @@ import { QUEUE_JOB_RETENTION } from '../../common/constants/queue-retention';
     AiRateLimitModule,
   ],
   controllers: [CoverLetterController],
-  providers: [CoverLetterService, CoverLetterAiService, R2StorageService],
+  providers: [CoverLetterService, CoverLetterAiService],
   exports: [CoverLetterService],
 })
 export class CoverLetterModule {}

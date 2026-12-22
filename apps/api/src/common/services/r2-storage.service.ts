@@ -1,29 +1,22 @@
+import { InjectQueue } from '@nestjs/bullmq';
+import type { Queue } from 'bullmq';
+import { reserveStorage } from './storage-quota';
 import { storageEndpoint } from '../utils/storage-endpoint';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { S3Client, DeleteObjectCommand } from '@aws-sdk/client-s3';
 
-/**
- * Small, stateless Cloudflare R2 (S3-compatible) helper shared by any
- * module that needs to delete an object it already owns a stored key for
- * (individual CV/cover-letter deletion — see the module report). Every
- * module that uploads/presigns still constructs its own S3Client for that
- * (CvService, CoverLetterService, UserService) — this deliberately narrow
- * service only centralizes the one operation that is genuinely identical
- * everywhere it's needed: an idempotent, never-throwing delete-by-key.
- *
- * This service has no opinion on ownership and deliberately never accepts
- * an arbitrary client-supplied key — callers must already have resolved
- * the key from an ownership-checked record (e.g. `cv.r2ObjectKey` after
- * `findOneForUser()`) before calling this.
- */
+/** Shared bucket operations. Callers must establish ownership first. */
 @Injectable()
 export class R2StorageService {
   private readonly logger = new Logger(R2StorageService.name);
   private readonly s3: S3Client;
   private readonly bucket: string;
 
-  constructor(config: ConfigService) {
+  constructor(
+    config: ConfigService,
+    @InjectQueue('cv-parsing') private readonly queue: Queue,
+  ) {
     this.s3 = new S3Client({
       ...storageEndpoint(config.getOrThrow<string>('CLOUDFLARE_R2_ENDPOINT')),
       credentials: {
@@ -34,6 +27,9 @@ export class R2StorageService {
     this.bucket = config.getOrThrow<string>('CLOUDFLARE_R2_BUCKET_NAME');
   }
 
+  reserveWrite(userId: string, bytes: number) {
+    return reserveStorage(this.s3, this.queue, this.bucket, userId, bytes);
+  }
   /**
    * Deletes one object by key. S3/R2's DeleteObject is itself idempotent —
    * deleting an already-missing key still succeeds (no NotFound error is

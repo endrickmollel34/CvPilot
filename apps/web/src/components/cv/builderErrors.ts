@@ -19,6 +19,7 @@ export function referenceProblem(entries: CvReferenceEntry[] = []) {
 
 export function photoUploadError(error: unknown) {
   if (error instanceof ApiError) {
+    if (error.status === 409) return error.message;
     if (error.status === 503)
       return 'Photo storage is unavailable. You can still save your CV without a photo.';
     if (error.status === 401) return 'Sign in again to upload your photo.';

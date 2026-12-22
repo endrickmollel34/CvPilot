@@ -20,9 +20,11 @@ it('signs a browser PUT using the Neon branch host and bucket path', async () =>
         Bucket: 'private-files',
         Key: 'pending-cvs/test.pdf',
         ContentType: 'application/pdf',
+        ContentLength: 123,
       }),
     ),
   );
+  expect(url.searchParams.get('X-Amz-SignedHeaders')).toContain('content-length');
   expect(url.origin).toBe(endpoint);
   expect(url.pathname).toBe('/private-files/pending-cvs/test.pdf');
   expect(url.searchParams.get('X-Amz-Credential')).toContain('/eu-central-1/s3/');

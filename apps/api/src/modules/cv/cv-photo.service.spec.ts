@@ -93,7 +93,7 @@ describe('CvPhotoService', () => {
 
   const mockCvRepo = { findOne: jest.fn(), update: jest.fn(), findOneByOrFail: jest.fn() };
   const mockUserService = { findByClerkId: jest.fn() };
-  const mockR2Storage = { deleteObject: jest.fn() };
+  const mockR2Storage = { reserveWrite: jest.fn(), deleteObject: jest.fn() };
 
   const PENDING_KEY_PREFIX = `pending-cv-photos/${MOCK_USER.id}/${CV_ID}/`;
 

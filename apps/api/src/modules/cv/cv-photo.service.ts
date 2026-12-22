@@ -120,7 +120,9 @@ export class CvPhotoService {
     // until confirmUpload() HEAD-checks the real object.
     const r2ObjectKey = `pending-cv-photos/${userId}/${cvId}/${randomUUID()}.${ext}`;
 
+    await this.r2Storage.reserveWrite(userId, dto.fileSizeBytes);
     const command = new PutObjectCommand({
+      ContentLength: dto.fileSizeBytes,
       Bucket: this.bucket,
       Key: r2ObjectKey,
       ContentType: dto.mimeType,
@@ -185,6 +187,7 @@ export class CvPhotoService {
     // Reuses pendingKey's own already-UUID-unique suffix (which already
     // carries the correct extension) rather than generating a new one —
     // same convention as CvService.confirmUpload's own promotion step.
+    await this.r2Storage.reserveWrite(userId, actualSizeBytes);
     const permanentKey = `cv-photos/${userId}/${cvId}-${pendingKey.slice(pendingPrefix.length)}`;
     try {
       await this.s3.send(
