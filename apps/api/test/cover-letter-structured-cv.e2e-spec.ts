@@ -68,6 +68,18 @@ import { AuditService } from '../src/modules/audit/audit.service';
 // DATABASE_URL isn't set, preserving that same local-dev convenience.
 const DB_URL = process.env.DATABASE_URL ?? 'postgresql://cvpilot:cvpilot@localhost:5432/cvpilot';
 
+// The mocked provider must satisfy the same length and evidence checks as a
+// real response. Use only experience shared by both synthetic CVs below.
+const generatedLetter = `I am applying for the Backend Engineer position at Acme Corp. My work on checkout APIs at Northbridge Retail is what drew me to your opening. I enjoy the part of backend engineering where a small decision about how a request is handled can make a real difference to the person waiting for an order confirmation.
+
+At Northbridge Retail, I built checkout APIs. A question I find particularly interesting in this work is what should happen when a customer submits an order and loses their connection before the response arrives. The customer needs to know whether the order went through, and the application needs a safe way to answer that question without creating a second order.
+
+I would bring my experience with TypeScript and PostgreSQL to problems like this at Acme Corp. I would start by agreeing with the team on what counts as a successful order and which failures a customer can safely retry. From there, I would look at how the database records the outcome and how clearly the API communicates it. I would also want to test what happens when two requests arrive at almost the same time.
+
+What appeals to me about the role is the opportunity to work through these choices with people who see different parts of the product. I would be interested to hear which backend problems your team is tackling first and how you decide whether a change has made the service easier to use.
+
+Thank you for considering my application. I would welcome a conversation about my work at Northbridge Retail and where my experience could help your team.`;
+
 const dummyConfig = {
   getOrThrow: jest.fn((key: string) => {
     const vals: Record<string, string> = {
@@ -302,7 +314,7 @@ describe('Cover letter generation against real Postgres-backed CV rows (e2e)', (
     createdLetterIds.push(letter.id);
 
     mockAiService.generateCoverLetter.mockResolvedValue({
-      content: 'A generated cover letter body.',
+      content: generatedLetter,
       modelUsed: 'gpt-4o',
       tokensUsed: 250,
     });
@@ -332,7 +344,7 @@ describe('Cover letter generation against real Postgres-backed CV rows (e2e)', (
 
     const persistedLetter = await coverLetterRepo.findOneByOrFail({ id: letter.id });
     expect(persistedLetter.status).toBe('generated');
-    expect(persistedLetter.content).toBe('A generated cover letter body.');
+    expect(persistedLetter.content).toBe(generatedLetter);
   });
 
   // ─── B. Uploaded CV path (must still work) ────────────────────────────────
@@ -359,7 +371,7 @@ describe('Cover letter generation against real Postgres-backed CV rows (e2e)', (
     expect(letter.status).toBe('queued');
 
     mockAiService.generateCoverLetter.mockResolvedValue({
-      content: 'A generated cover letter body for the uploaded CV.',
+      content: generatedLetter,
       modelUsed: 'gpt-4o',
       tokensUsed: 200,
     });
