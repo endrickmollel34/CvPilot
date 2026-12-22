@@ -11,6 +11,52 @@ export const metadata: Metadata = {
 const LAST_UPDATED = '17 December 2026';
 
 export default function PrivacyPage() {
+  if (process.env.CVPILOT_STAGING_BUILD === 'yes') {
+    return (
+      <LegalPageLayout title="Privacy Policy" lastUpdated="22 December 2026">
+        <section>
+          <h2>CVPilot staging site</h2>
+          <p>
+            This site is for testing. Use fictional CVs and test accounts only. Do not enter real
+            personal details, payment information or confidential job documents.
+          </p>
+        </section>
+        <section>
+          <h2>What happens to test data</h2>
+          <p>
+            Clerk manages sign-in, account details and session cookies. Render hosts the website and
+            API and runs Redis for background jobs. Neon hosts the PostgreSQL database where we save
+            account records and CV content so you can reopen your work.
+          </p>
+          <p>
+            Test records can persist after sign-out. Background jobs may contain identifiers and job
+            details. Hosting services may log IP addresses and request information. Data may be
+            processed outside your country.
+          </p>
+          <p>
+            Paid AI generation, live payments and Cloudflare R2 file storage are disabled here. You
+            can download a PDF to your device. Keep downloaded copies private.
+          </p>
+        </section>
+        <section id="tanzania-prepaid" className="scroll-mt-24">
+          <h2>Mobile money in Tanzania</h2>
+          <p>
+            Mobile money checkout is unavailable. We do not request wallet approval on this site.
+            See the <a href="/terms#tanzania-prepaid">planned prepaid terms</a>.
+          </p>
+        </section>
+        <section>
+          <h2>Managing your information</h2>
+          <p>
+            You can review and edit saved CVs in <a href="/cvs">My CVs</a>. For access, correction
+            or deletion requests, contact the person who invited you to test CVPilot. Do not rely on
+            the staging contact form for delivery.
+          </p>
+        </section>
+      </LegalPageLayout>
+    );
+  }
+
   return (
     <LegalPageLayout title="Privacy Policy" lastUpdated={LAST_UPDATED}>
       {/*
