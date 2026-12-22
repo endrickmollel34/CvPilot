@@ -1,3 +1,4 @@
+import { storageEndpoint } from '../utils/storage-endpoint';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { S3Client, DeleteObjectCommand } from '@aws-sdk/client-s3';
@@ -24,8 +25,7 @@ export class R2StorageService {
 
   constructor(config: ConfigService) {
     this.s3 = new S3Client({
-      region: 'auto',
-      endpoint: config.getOrThrow<string>('CLOUDFLARE_R2_ENDPOINT'),
+      ...storageEndpoint(config.getOrThrow<string>('CLOUDFLARE_R2_ENDPOINT')),
       credentials: {
         accessKeyId: config.getOrThrow<string>('CLOUDFLARE_R2_ACCESS_KEY_ID'),
         secretAccessKey: config.getOrThrow<string>('CLOUDFLARE_R2_SECRET_ACCESS_KEY'),

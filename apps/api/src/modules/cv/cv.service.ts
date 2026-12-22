@@ -1,3 +1,4 @@
+import { storageEndpoint } from '../../common/utils/storage-endpoint';
 import { randomUUID } from 'crypto';
 
 import {
@@ -127,8 +128,7 @@ export class CvService {
     }
 
     this.s3 = new S3Client({
-      region: 'auto',
-      endpoint,
+      ...storageEndpoint(endpoint),
       credentials: { accessKeyId, secretAccessKey },
     });
   }
@@ -136,7 +136,7 @@ export class CvService {
   async generateUploadUrl(clerkId: string, dto: GenerateUploadUrlDto) {
     if (!this.r2Configured) {
       throw new ServiceUnavailableException(
-        'File storage is not configured for this environment. Set CLOUDFLARE_R2_* in apps/api/.env to enable CV uploads.',
+        'CV uploads are unavailable right now. You can still build a CV from scratch.',
       );
     }
 

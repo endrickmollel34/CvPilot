@@ -23,7 +23,10 @@ export async function submitContact(input: SubmitContactInput): Promise<void> {
     body: JSON.stringify(input),
   });
   if (!res.ok) {
+    if (res.status === 429) {
+      throw new Error('Too many messages. Please wait a minute, then send your message again.');
+    }
     const body = await res.json().catch(() => ({}));
-    throwApiError(body, `Failed to send message: ${res.status}`, res.status);
+    throwApiError(body, 'Could not send your message. Please try again later.', res.status);
   }
 }

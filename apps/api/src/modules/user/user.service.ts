@@ -1,3 +1,4 @@
+import { storageEndpoint } from '../../common/utils/storage-endpoint';
 import { Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
 import { type Repository, type DataSource } from 'typeorm';
@@ -57,8 +58,7 @@ export class UserService {
     });
 
     this.s3 = new S3Client({
-      region: 'auto',
-      endpoint: config.getOrThrow<string>('CLOUDFLARE_R2_ENDPOINT'),
+      ...storageEndpoint(config.getOrThrow<string>('CLOUDFLARE_R2_ENDPOINT')),
       credentials: {
         accessKeyId: config.getOrThrow<string>('CLOUDFLARE_R2_ACCESS_KEY_ID'),
         secretAccessKey: config.getOrThrow<string>('CLOUDFLARE_R2_SECRET_ACCESS_KEY'),

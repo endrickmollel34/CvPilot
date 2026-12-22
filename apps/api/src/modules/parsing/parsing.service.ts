@@ -1,3 +1,4 @@
+import { storageEndpoint } from '../../common/utils/storage-endpoint';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { type Repository } from 'typeorm';
@@ -26,8 +27,7 @@ export class ParsingService extends WorkerHost {
   ) {
     super();
     this.s3 = new S3Client({
-      region: 'auto',
-      endpoint: this.config.getOrThrow<string>('CLOUDFLARE_R2_ENDPOINT'),
+      ...storageEndpoint(this.config.getOrThrow<string>('CLOUDFLARE_R2_ENDPOINT')),
       credentials: {
         accessKeyId: this.config.getOrThrow<string>('CLOUDFLARE_R2_ACCESS_KEY_ID'),
         secretAccessKey: this.config.getOrThrow<string>('CLOUDFLARE_R2_SECRET_ACCESS_KEY'),

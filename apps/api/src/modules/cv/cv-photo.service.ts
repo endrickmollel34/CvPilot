@@ -1,3 +1,4 @@
+import { storageEndpoint } from '../../common/utils/storage-endpoint';
 import { randomUUID } from 'crypto';
 import type { Readable } from 'stream';
 
@@ -84,8 +85,7 @@ export class CvPhotoService {
     );
 
     this.s3 = new S3Client({
-      region: 'auto',
-      endpoint,
+      ...storageEndpoint(endpoint),
       credentials: { accessKeyId, secretAccessKey },
     });
   }
@@ -107,7 +107,7 @@ export class CvPhotoService {
   ): Promise<{ uploadUrl: string; r2ObjectKey: string }> {
     if (!this.r2Configured) {
       throw new ServiceUnavailableException(
-        'File storage is not configured for this environment. Set CLOUDFLARE_R2_* in apps/api/.env to enable photo uploads.',
+        'Photo uploads are unavailable right now. You can still save your CV without a photo.',
       );
     }
     const { userId } = await this.findOwnedCv(clerkId, cvId);

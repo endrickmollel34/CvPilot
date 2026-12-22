@@ -34,8 +34,9 @@ export default function PrivacyPage() {
             processed outside your country.
           </p>
           <p>
-            Paid AI generation, live payments and Cloudflare R2 file storage are disabled here. You
-            can download a PDF to your device. Keep downloaded copies private.
+            Uploaded CVs and photos are stored in private Neon object storage. The app uses
+            temporary links to transfer files. Paid AI generation and live payments are disabled.
+            You can download a PDF to your device. Keep downloaded copies private.
           </p>
         </section>
         <section id="tanzania-prepaid" className="scroll-mt-24">
@@ -49,8 +50,9 @@ export default function PrivacyPage() {
           <h2>Managing your information</h2>
           <p>
             You can review and edit saved CVs in <a href="/cvs">My CVs</a>. For access, correction
-            or deletion requests, contact the person who invited you to test CVPilot. Do not rely on
-            the staging contact form for delivery.
+            or deletion requests, contact the person who invited you to test CVPilot. The contact
+            form sends your test message and contact details through Resend to the staging support
+            inbox. Use fictional details only.
           </p>
         </section>
       </LegalPageLayout>
