@@ -1,6 +1,5 @@
 export const dynamic = 'force-dynamic';
 
-import Link from 'next/link';
 import { auth } from '@clerk/nextjs/server';
 import { notFound, redirect } from 'next/navigation';
 
@@ -45,16 +44,10 @@ export default async function CvBuilderPage({ params }: Props) {
 
   return (
     <div className="flex h-screen flex-col">
-      {/* Top bar */}
-      <header className="flex items-center gap-4 border-b border-gray-200 bg-white px-4 py-3">
-        <Link href="/cvs" className="text-sm text-indigo-600 hover:underline">
-          ← My CVs
-        </Link>
-        <h1 className="truncate font-semibold text-gray-900">{cv.title ?? 'Untitled CV'}</h1>
-      </header>
-
       <CvBuilderWorkspace
         cvId={cv.id}
+        source={cv.source}
+        title={cv.title}
         initialContent={cv.content as Parameters<typeof CvBuilderWorkspace>[0]['initialContent']}
         isPrefilled={cv.source === 'prefill'}
         initialTemplateId={

@@ -6,6 +6,7 @@ import { redirect } from 'next/navigation';
 import { FileText, BarChart3, Mail, Plus, Upload, Wand2 } from 'lucide-react';
 
 import { listCvs } from '@/lib/cvApi';
+import { cvCountLabel } from '@/lib/cvDisplay';
 import { listAnalyses } from '@/lib/analysisApi';
 import { listCoverLetters } from '@/lib/coverLetterApi';
 import { listTailorings } from '@/lib/tailoringApi';
@@ -118,7 +119,7 @@ export default async function DashboardPage({ searchParams }: Props) {
       {/* Stats */}
       <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
         {[
-          { label: 'CVs', value: cvs.length, Icon: FileText, href: '/cvs' },
+          { label: cvCountLabel(cvs.length), value: cvs.length, Icon: FileText, href: '/cvs' },
           {
             label: 'Analyses',
             value: analyses.filter((a) => a.status === 'done').length,

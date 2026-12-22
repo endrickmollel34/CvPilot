@@ -2,6 +2,8 @@
 
 import { useState, useCallback, useDeferredValue, useMemo, useRef, useEffect } from 'react';
 import { useAuth } from '@clerk/nextjs';
+import Link from 'next/link';
+import { cvDisplayTitle } from '@/lib/cvDisplay';
 
 import type { CvContent, CvSection, TemplateId } from '@cvpilot/shared';
 import {
@@ -291,6 +293,8 @@ function SectionPanel({
 
 interface Props {
   cvId: string;
+  source: string;
+  title: string | undefined;
   initialContent: CvContent | null;
   isPrefilled?: boolean;
   initialTemplateId?: TemplateId;
@@ -302,6 +306,8 @@ interface Props {
 
 export function CvBuilderWorkspace({
   cvId,
+  source,
+  title,
   initialContent,
   isPrefilled = false,
   initialTemplateId = DEFAULT_TEMPLATE_ID,
@@ -447,6 +453,14 @@ export function CvBuilderWorkspace({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex items-center gap-4 border-b border-gray-200 bg-white px-4 py-3">
+        <Link href="/cvs" className="shrink-0 text-sm text-indigo-600 hover:underline">
+          ← My CVs
+        </Link>
+        <h1 className="truncate font-semibold text-gray-900">
+          {cvDisplayTitle(source, title, content.personalDetails) ?? 'Untitled CV'}
+        </h1>
+      </header>
       {/* Top bar: save indicator + download */}
       <div className="flex items-center justify-between border-b border-gray-200 bg-white px-4 py-2">
         <SaveIndicator state={saveState} problem={problem} />

@@ -3,6 +3,7 @@ import type { CvContent, CvSource, TemplateId } from '@cvpilot/shared';
 import { API_BASE_URL as API_URL } from './apiUrl';
 import { throwApiError } from './apiError';
 import { authFetch, type TokenSource } from './authFetch';
+import { cvDisplayTitle } from './cvDisplay';
 
 export interface CvDto {
   id: string;
@@ -24,7 +25,11 @@ export interface CvDto {
 export async function listCvs(token: TokenSource): Promise<CvDto[]> {
   const res = await authFetch(`${API_URL}/cvs`, token, { cache: 'no-store' });
   if (!res.ok) throw new Error(`Failed to list CVs: ${res.status}`);
-  return res.json() as Promise<CvDto[]>;
+  const cvs: CvDto[] = await res.json();
+  return cvs.map((cv) => ({
+    ...cv,
+    title: cvDisplayTitle(cv.source, cv.title, cv.content?.personalDetails) ?? undefined,
+  }));
 }
 
 export async function createCv(
