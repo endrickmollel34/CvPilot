@@ -18,6 +18,7 @@ export default async function TailorPage({ params }: Props) {
 
   const token = await getToken();
   const usage = token ? await getUsage(token).catch(() => null) : null;
+  const tailoring = usage?.usage.tailorings;
 
   return (
     <div className="flex h-screen flex-col">
@@ -28,7 +29,24 @@ export default async function TailorPage({ params }: Props) {
         <h1 className="font-semibold text-gray-900">Tailor for job</h1>
       </header>
       <div className="flex-1 overflow-y-auto">
-        <TailoringWorkspace masterCvId={id} usage={usage?.usage.tailorings} />
+        {tailoring && tailoring.limit !== 0 ? (
+          <TailoringWorkspace masterCvId={id} usage={tailoring} />
+        ) : (
+          <section className="mx-auto mt-8 max-w-lg rounded-xl border bg-white p-6">
+            <h2 className="text-lg font-semibold">
+              {tailoring ? 'CV tailoring is a Pro feature' : 'We couldn’t check your plan'}
+            </h2>
+            <p className="my-4 text-sm text-gray-600">
+              {tailoring
+                ? 'You can edit this CV for free. Upgrade to Pro to tailor it to a specific job description.'
+                : 'Refresh this page to try again. You can still edit your CV manually.'}
+            </p>
+            <div className="flex flex-wrap gap-5 text-sm font-medium text-indigo-700">
+              <Link href={`/cvs/${id}/edit`}>Edit this CV</Link>
+              {tailoring && <Link href="/#pricing">View Pro pricing</Link>}
+            </div>
+          </section>
+        )}
       </div>
     </div>
   );

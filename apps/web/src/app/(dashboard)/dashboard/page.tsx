@@ -87,8 +87,6 @@ export default async function DashboardPage({ searchParams }: Props) {
     .filter((t) => t.status === 'done' || t.status === 'applied')
     .slice(0, 3);
 
-  const uploadedCvsReady = cvs.filter((c) => c.source === 'upload' && c.parseStatus === 'done');
-
   return (
     <div className="mx-auto max-w-5xl px-6 py-8">
       {checkout === 'success' && (
@@ -162,19 +160,19 @@ export default async function DashboardPage({ searchParams }: Props) {
             desc="Start from scratch or use an example"
           />
           <ActionCard
-            href="/cvs/new"
+            href="/cvs/new/upload"
             Icon={Upload}
             title="Upload CV"
-            desc="Upload PDF or DOCX for AI analysis"
+            desc="Upload a PDF or DOCX file"
           />
           <ActionCard
-            href={uploadedCvsReady.length > 0 ? '/analyze' : '/cvs/new'}
+            href="/analyze"
             Icon={BarChart3}
             title="Analyse CV"
             desc="Get a match score against a job description"
           />
           <ActionCard
-            href={uploadedCvsReady.length > 0 ? '/cover-letter' : '/cvs/new'}
+            href="/cover-letter"
             Icon={Wand2}
             title="Cover letter"
             desc="Generate a tailored cover letter instantly"

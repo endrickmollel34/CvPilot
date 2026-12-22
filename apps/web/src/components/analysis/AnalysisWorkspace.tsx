@@ -191,11 +191,11 @@ export function AnalysisWorkspace({
         <div>
           <h2 className="mb-3 text-sm font-semibold text-gray-700">Select CV to analyse</h2>
           <p className="mb-3 text-xs text-gray-500">
-            Analysis works with uploaded CVs (PDF/DOCX). For builder CVs, open{' '}
+            Upload a PDF or DOCX for analysis. If you used the builder, open your CV in{' '}
             <Link href="/cvs" className="text-indigo-600 hover:underline">
               My CVs
             </Link>{' '}
-            and use Job Tailoring instead.
+            to download a PDF, then upload it here.
           </p>
 
           {uploadedCvs.length > 0 && (
