@@ -1,15 +1,10 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 
 import type { GetToken } from '@/lib/authFetch';
 import { photoUploadError } from './builderErrors';
-import {
-  getPhotoUploadUrl,
-  confirmPhotoUpload,
-  removeCvPhoto,
-  getPhotoPreviewUrl,
-} from '@/lib/cvApi';
+import { getPhotoUploadUrl, confirmPhotoUpload, removeCvPhoto } from '@/lib/cvApi';
 import { validatePhotoFile } from './validatePhotoFile';
 
 type Status = 'idle' | 'uploading' | 'removing' | 'error';
@@ -18,6 +13,7 @@ interface Props {
   cvId: string;
   getToken: GetToken;
   hasPhoto: boolean;
+  previewUrl: string | null;
   /** Called after a successful upload/replace/remove so the parent can
    *  update its own `cv.photoObjectKey`/preview state. */
   onChange: (hasPhoto: boolean) => void;
@@ -32,34 +28,11 @@ interface Props {
  * short-lived signed URL fetched from the API, never stored client-side
  * beyond the current session.
  */
-export function PhotoUpload({ cvId, getToken, hasPhoto, onChange }: Props) {
+export function PhotoUpload({ cvId, getToken, hasPhoto, previewUrl, onChange }: Props) {
   const [status, setStatus] = useState<Status>('idle');
   const [error, setError] = useState('');
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const triggerButtonRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    if (!hasPhoto) {
-      setPreviewUrl(null);
-      return;
-    }
-    void (async () => {
-      try {
-        const { previewUrl: url } = await getPhotoPreviewUrl(getToken, cvId);
-        if (!cancelled) setPreviewUrl(url);
-      } catch {
-        // A transient preview-load failure must never be treated as "no
-        // photo" — the association on the CV is untouched either way, so
-        // this only affects what's shown here, not what gets saved/PDFed.
-        if (!cancelled) setPreviewUrl(null);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [hasPhoto, cvId, getToken]);
 
   async function handleFileSelected(file: File) {
     const validation = validatePhotoFile(file);

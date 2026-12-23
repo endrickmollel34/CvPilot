@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useDeferredValue, useMemo, useRef, useEffect } from 'react';
+import { useState, useCallback, useDeferredValue, useMemo, useRef } from 'react';
 import { useAuth } from '@clerk/nextjs';
 import Link from 'next/link';
 import { cvDisplayTitle } from '@/lib/cvDisplay';
@@ -26,7 +26,7 @@ import {
   PROFILE_TEMPLATE,
 } from '@cvpilot/shared';
 import { useAutosaveControls, type SaveState } from '@/hooks/useAutosave';
-import { updateCvContent, updateCvTemplate, downloadCvPdf, getPhotoPreviewUrl } from '@/lib/cvApi';
+import { updateCvContent, updateCvTemplate, downloadCvPdf } from '@/lib/cvApi';
 import { PersonalDetails } from './sections/PersonalDetails';
 import { Summary } from './sections/Summary';
 import { WorkExperience } from './sections/WorkExperience';
@@ -37,6 +37,7 @@ import { Languages } from './sections/Languages';
 import { Certifications } from './sections/Certifications';
 import { References } from './sections/References';
 import { Qualities } from './sections/Qualities';
+import { usePhotoPreview } from './usePhotoPreview';
 import { PhotoUpload } from './PhotoUpload';
 import { referenceProblem } from './builderErrors';
 import { ProfileA4Preview } from './ProfileA4Preview';
@@ -344,12 +345,12 @@ export function CvBuilderWorkspace({
   // requestId still matches the latest dispatched request is applied.
   const templateRequestRef = useRef(0);
 
-  // Profile template's optional photo — only its presence lives in this
-  // component's own state; the actual displayable image is always a
-  // short-lived signed URL fetched fresh (see cv-photo.service.ts's own
-  // doc comment on why a permanent public URL is never used).
-  const [hasPhoto, setHasPhoto] = useState(initialHasPhoto);
-  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
+  const { hasPhoto, photoPreviewUrl, photoChanged } = usePhotoPreview(
+    cvId,
+    getToken,
+    initialHasPhoto,
+    templateId === 'profile',
+  );
 
   // Brief, optional template guidance for a short CV on Profile — the same
   // density tier decision that drives Profile's own automatic spacing
@@ -366,25 +367,6 @@ export function CvBuilderWorkspace({
     () => estimateProfileDensity(content, PROFILE_TEMPLATE, hasPhoto).tier,
     [content, hasPhoto],
   );
-
-  useEffect(() => {
-    let cancelled = false;
-    if (!hasPhoto || templateId !== 'profile') {
-      setPhotoPreviewUrl(null);
-      return;
-    }
-    void (async () => {
-      try {
-        const { previewUrl } = await getPhotoPreviewUrl(getToken, cvId);
-        if (!cancelled) setPhotoPreviewUrl(previewUrl);
-      } catch {
-        if (!cancelled) setPhotoPreviewUrl(null);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [hasPhoto, templateId, cvId, getToken]);
 
   async function handleTemplateChange(next: TemplateId) {
     const requestId = ++templateRequestRef.current;
@@ -679,7 +661,8 @@ export function CvBuilderWorkspace({
                     cvId={cvId}
                     getToken={getToken}
                     hasPhoto={hasPhoto}
-                    onChange={setHasPhoto}
+                    previewUrl={photoPreviewUrl}
+                    onChange={photoChanged}
                   />
                 </div>
               )}
