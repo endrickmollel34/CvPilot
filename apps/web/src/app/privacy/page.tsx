@@ -13,7 +13,7 @@ const LAST_UPDATED = '17 December 2026';
 export default function PrivacyPage() {
   if (process.env.CVPILOT_STAGING_BUILD === 'yes') {
     return (
-      <LegalPageLayout title="Privacy Policy" lastUpdated="22 December 2026">
+      <LegalPageLayout title="Privacy Policy" lastUpdated="23 December 2026">
         <section>
           <h2>CVPilot staging site</h2>
           <p>
@@ -37,6 +37,11 @@ export default function PrivacyPage() {
             Uploaded CVs and photos are stored in private Neon object storage. The app uses
             temporary links to transfer files. Paid AI generation and live payments are disabled.
             You can download a PDF to your device. Keep downloaded copies private.
+          </p>
+          <p>
+            We keep encrypted backups of the test database and saved files on a local computer.
+            Removing a record from the site does not erase earlier backup copies. These copies have
+            no automatic expiry date.
           </p>
         </section>
         <section id="tanzania-prepaid" className="scroll-mt-24">
