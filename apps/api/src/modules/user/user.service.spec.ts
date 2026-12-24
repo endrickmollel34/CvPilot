@@ -18,8 +18,12 @@ import { StripePaymentProvider } from '../billing/providers/stripe.provider';
 // createClerkClient is called unconditionally in UserService's constructor —
 // mocked so tests never attempt a real Clerk SDK init.
 jest.mock('@clerk/backend', () => ({
-  createClerkClient: jest.fn().mockReturnValue({ users: { getUser: jest.fn() } }),
+  createClerkClient: jest.fn().mockImplementation(() => ({
+    users: { getUser: mockGetIdentity, deleteUser: mockDeleteIdentity },
+  })),
 }));
+const mockGetIdentity = jest.fn();
+const mockDeleteIdentity = jest.fn();
 
 const mockS3Send = jest.fn();
 jest.mock('@aws-sdk/client-s3', () => ({
@@ -88,7 +92,41 @@ describe('UserService — account erasure (deleteByClerkId)', () => {
     mockStripeProvider.cancelSubscription.mockResolvedValue(undefined);
   });
 
-  it('resolves the user via findByClerkId before deleting anything', async () => {
+  it('removes only the authenticated Clerk identity before local erasure', async () => {
+    await service.deleteByClerkId('clerk-a');
+    expect(mockDeleteIdentity).toHaveBeenCalledWith('clerk-a');
+    expect(mockDeleteIdentity.mock.invocationCallOrder[0]).toBeLessThan(
+      mockDataSource.transaction.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it('stops local erasure when Clerk deletion fails', async () => {
+    mockDeleteIdentity.mockRejectedValueOnce(new Error('offline'));
+    await expect(service.deleteByClerkId('clerk-a')).rejects.toMatchObject({ status: 503 });
+    expect(mockDataSource.transaction).not.toHaveBeenCalled();
+    expect(mockS3Send).not.toHaveBeenCalled();
+  });
+
+  it('does not call Clerk back on a deletion webhook or provision on replay', async () => {
+    await service.deleteByClerkId('clerk-a', 'continue');
+    mockUserRepo.findOne.mockResolvedValueOnce(null);
+    await expect(service.deleteByClerkId('clerk-a', 'continue')).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(mockGetIdentity).not.toHaveBeenCalled();
+    expect(mockDeleteIdentity).not.toHaveBeenCalled();
+  });
+
+  it('ignores a late sync for a deleted identity and retries transient errors', async () => {
+    mockGetIdentity.mockRejectedValueOnce(Object.assign(new Error('gone'), { status: 404 }));
+    await expect(service.findOrCreateByClerkId('clerk-a', MOCK_USER_A.email)).resolves.toBeNull();
+    mockGetIdentity.mockRejectedValueOnce(new Error('missing identity'));
+    await expect(service.findOrCreateByClerkId('clerk-a', MOCK_USER_A.email)).rejects.toThrow(
+      'missing identity',
+    );
+  });
+
+  it('resolves the local account before deleting anything', async () => {
     await service.deleteByClerkId('clerk-a');
 
     expect(mockUserRepo.findOne).toHaveBeenCalledWith(
@@ -180,6 +218,21 @@ describe('UserService — account erasure (deleteByClerkId)', () => {
       expect(Object.values(criteria)).not.toContain(MOCK_USER_A.id);
       expect(Object.values(criteria)).toContain(MOCK_USER_B.id);
     }
+  });
+
+  it('collects shared builder photos once during account erasure', async () => {
+    const photoObjectKey = 'cv-photos/user-a-id/cv-1-photo.jpg';
+    mockCvRepo.find.mockResolvedValue([
+      { id: 'cv-1', userId: MOCK_USER_A.id, r2ObjectKey: null, photoObjectKey },
+      { id: 'cv-2', userId: MOCK_USER_A.id, r2ObjectKey: null, photoObjectKey },
+    ]);
+
+    await service.deleteByClerkId('clerk-a');
+
+    expect(mockS3Send).toHaveBeenCalledTimes(1);
+    expect(mockS3Send).toHaveBeenCalledWith({
+      input: expect.objectContaining({ Key: photoObjectKey }),
+    });
   });
 
   it('collects R2 keys from both CVs and cover letters, including previously soft-deleted CVs', async () => {

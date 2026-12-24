@@ -72,7 +72,19 @@ export class UserService {
    * Uses PostgreSQL ON CONFLICT to eliminate the TOCTOU race that would occur
    * if two concurrent Clerk webhook deliveries both tried to create the same user.
    */
-  async findOrCreateByClerkId(clerkId: string, email: string): Promise<UserEntity> {
+  async findOrCreateByClerkId(clerkId: string, email: string): Promise<UserEntity | null> {
+    // Delayed created/updated events can arrive after user.deleted. A webhook
+    // payload alone must never recreate an identity that no longer exists.
+    try {
+      await this.clerkClient.users.getUser(clerkId);
+    } catch (error) {
+      if (error instanceof Error && 'status' in error && error.status === 404) return null;
+      throw error;
+    }
+    return this.upsertIdentity(clerkId, email);
+  }
+
+  private async upsertIdentity(clerkId: string, email: string): Promise<UserEntity> {
     await this.userRepo.upsert(
       { clerkId, email },
       { conflictPaths: ['clerkId'], skipUpdateIfNoValuesChanged: true },
@@ -119,7 +131,7 @@ export class UserService {
     this.logger.log(
       `JIT-provisioning local user for Clerk id ${clerkId} (webhook sync pending or not configured)`,
     );
-    return this.findOrCreateByClerkId(clerkId, primaryEmail.emailAddress);
+    return this.upsertIdentity(clerkId, primaryEmail.emailAddress);
   }
 
   /**
@@ -146,10 +158,22 @@ export class UserService {
     clerkId: string,
     cancellationFailure: CancellationFailureBehavior = 'abort',
   ): Promise<void> {
-    const user = await this.findByClerkId(clerkId);
+    // Never provision a user while processing a deletion or a duplicate webhook.
+    const user = await this.userRepo.findOne({ where: { clerkId } });
+    if (!user) throw new NotFoundException('User not found');
     this.logger.log(`Account erasure: user lookup found ${user.id} for Clerk id ${clerkId}`);
 
     await this.cancelActiveSubscription(user.id, cancellationFailure);
+
+    // Revoke the identity before erasing the local row so a session cannot
+    // provision it again. Clerk's deletion webhook can finish interrupted work.
+    if (cancellationFailure === 'abort') {
+      try {
+        await this.clerkClient.users.deleteUser(clerkId);
+      } catch {
+        throw new ServiceUnavailableException('Unable to confirm account deletion. Please retry.');
+      }
+    }
 
     // Collect R2 object keys before any relational deletion — includes
     // previously soft-deleted CVs (a user may have "deleted" a CV earlier,
@@ -159,9 +183,16 @@ export class UserService {
       this.cvRepo.find({ where: { userId: user.id }, withDeleted: true }),
       this.coverLetterRepo.find({ where: { userId: user.id }, withDeleted: true }),
     ]);
-    const objectKeys = [...cvs, ...coverLetters]
-      .map((row) => row.r2ObjectKey)
-      .filter((key): key is string => !!key);
+    // Builder CVs can have a photo even when there is no uploaded document.
+    // Tailored copies may reference the same photo.
+    const objectKeys = Array.from(
+      new Set(
+        [
+          ...cvs.flatMap((cv) => [cv.r2ObjectKey, cv.photoObjectKey]),
+          ...coverLetters.map((letter) => letter.r2ObjectKey),
+        ].filter((key): key is string => !!key),
+      ),
+    );
 
     // Relational erasure, in one transaction, in FK-dependency order:
     //   1. tailorings — its master_cv_id/tailored_cv_id FKs to cvs have no
