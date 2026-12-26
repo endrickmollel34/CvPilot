@@ -1,3 +1,4 @@
+import { drainFiles, enqueueFiles } from './storage-deletions';
 import { storageEndpoint } from '../../common/utils/storage-endpoint';
 import { Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
@@ -229,6 +230,7 @@ export class UserService {
     // permanently un-erased with no signal to retry.
     try {
       await this.dataSource.transaction(async (manager) => {
+        await enqueueFiles(manager, user.id, objectKeys);
         await manager.delete(TailoringEntity, { userId: user.id });
         await manager.delete(CoverLetterEntity, { userId: user.id });
         await manager.delete(AnalysisEntity, { userId: user.id });
@@ -246,31 +248,40 @@ export class UserService {
     }
     this.logger.log(`Account erasure: DB transaction committed for user ${user.id}`);
 
-    // R2 deletion only after the DB transaction has committed. Tradeoff:
-    // deleting R2 objects first (or inside the transaction) risks a
-    // committed-but-still-referenced state if the DB step later failed —
-    // CV/cover-letter rows pointing at files that no longer exist, which
-    // could break downstream reads. Deleting R2 objects after commit risks
-    // the opposite: if R2 cleanup fails here, the DB erasure has already
-    // succeeded (irreversible) and a small number of orphaned files may be
-    // left in the bucket, unreferenced by any row and unreachable through
-    // the app. The second failure mode is strictly safer — an orphaned
-    // file is a cheap, non-user-facing cleanup problem; a dangling DB
-    // reference to a missing file is a broken user-facing one. So erasure
-    // is considered successful once the DB transaction commits; R2
-    // failures are logged, not thrown.
-    if (objectKeys.length === 0) {
-      this.logger.log(`Account erasure: no R2 objects to delete for user ${user.id}`);
-      return;
+    if (objectKeys.length) await this.cleanupFiles(user.id);
+  }
+
+  private cleanupTimer?: ReturnType<typeof setInterval>;
+  private draining = false;
+
+  onModuleInit() {
+    this.cleanupTimer = setInterval(() => {
+      if (this.draining) return;
+      this.draining = true;
+      void this.cleanupFiles(null).finally(() => {
+        this.draining = false;
+      });
+    }, 60_000);
+    this.cleanupTimer.unref();
+  }
+
+  onModuleDestroy() {
+    clearInterval(this.cleanupTimer);
+  }
+
+  private async cleanupFiles(owner: string | null) {
+    try {
+      const failed = await drainFiles(
+        this.dataSource,
+        async (key) => {
+          await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+        },
+        owner,
+      );
+      if (failed) this.logger.warn('Account file deletion deferred for retry: ' + failed);
+    } catch {
+      this.logger.error('Storage deletion queue unavailable. Pending work retained for retry.');
     }
-    this.logger.log(
-      `Account erasure: R2 cleanup attempted — ${objectKeys.length} object(s) for user ${user.id}`,
-    );
-    const results = await Promise.all(objectKeys.map((key) => this.deleteR2ObjectSafely(key)));
-    const succeeded = results.filter(Boolean).length;
-    this.logger.log(
-      `Account erasure: R2 cleanup completed for user ${user.id} — ${succeeded}/${objectKeys.length} object(s) deleted`,
-    );
   }
 
   /**
@@ -326,21 +337,6 @@ export class UserService {
           `Clerk-triggered account deletion (${errorType}) — proceeding with data erasure anyway. ` +
           'MANUAL STRIPE CANCELLATION MAY BE REQUIRED.',
       );
-    }
-  }
-
-  private async deleteR2ObjectSafely(key: string): Promise<boolean> {
-    try {
-      await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
-      return true;
-    } catch (err) {
-      // Log only the object key (a storage path, not a secret) and the
-      // error message — never credentials, never file contents.
-      this.logger.warn(
-        `Account erasure: failed to delete R2 object "${key}" (${err instanceof Error ? err.message : 'unknown error'}). ` +
-          'The database record for this file has already been erased; the object is now orphaned in R2 and unreachable through the app.',
-      );
-      return false;
     }
   }
 }

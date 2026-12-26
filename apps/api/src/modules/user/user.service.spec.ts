@@ -57,10 +57,18 @@ describe('UserService — account erasure (deleteByClerkId)', () => {
   const mockSubscriptionRepo = { findOneBy: jest.fn() };
   const mockStripeProvider = { cancelSubscription: jest.fn() };
   const mockManagerDelete = jest.fn();
+  const enqueue = jest.fn();
   const mockDataSource = {
+    query: jest.fn(async (sql: string) => {
+      if (!sql.includes('FROM leased')) return [];
+      const [owner_id, keys] = enqueue.mock.calls.at(-1)[1] as [string, string[]];
+      return keys.map((object_key) => ({ object_key, owner_id, attempts: 1 }));
+    }),
     transaction: jest.fn(
-      async (cb: (manager: { delete: typeof mockManagerDelete }) => Promise<void>) => {
-        await cb({ delete: mockManagerDelete });
+      async (
+        cb: (manager: { delete: typeof mockManagerDelete; query: typeof enqueue }) => Promise<void>,
+      ) => {
+        await cb({ delete: mockManagerDelete, query: enqueue });
       },
     ),
   };
@@ -256,9 +264,11 @@ describe('UserService — account erasure (deleteByClerkId)', () => {
     ]);
     const callOrder: string[] = [];
     mockDataSource.transaction.mockImplementationOnce(
-      async (cb: (manager: { delete: typeof mockManagerDelete }) => Promise<void>) => {
+      async (
+        cb: (manager: { delete: typeof mockManagerDelete; query: typeof enqueue }) => Promise<void>,
+      ) => {
         callOrder.push('transaction-start');
-        await cb({ delete: mockManagerDelete });
+        await cb({ delete: mockManagerDelete, query: enqueue });
         callOrder.push('transaction-committed');
       },
     );
@@ -280,6 +290,15 @@ describe('UserService — account erasure (deleteByClerkId)', () => {
 
     await expect(service.deleteByClerkId('clerk-a')).resolves.toBeUndefined();
     expect(mockS3Send).toHaveBeenCalledTimes(2);
+    expect(mockDataSource.query).toHaveBeenCalledWith(expect.stringContaining('SET due_at'), [
+      'cvs/user-a-id/one.pdf',
+      1,
+      30,
+    ]);
+    expect(mockDataSource.query).toHaveBeenCalledWith(
+      expect.stringContaining('DELETE FROM storage_deletions'),
+      ['cvs/user-a-id/two.pdf', 1],
+    );
   });
 
   // Regression test for the production bug: the DB transaction failing (e.g.
@@ -404,9 +423,14 @@ describe('UserService — account erasure (deleteByClerkId)', () => {
         callOrder.push('stripe-cancelled');
       });
       mockDataSource.transaction.mockImplementationOnce(
-        async (cb: (manager: { delete: typeof mockManagerDelete }) => Promise<void>) => {
+        async (
+          cb: (manager: {
+            delete: typeof mockManagerDelete;
+            query: typeof enqueue;
+          }) => Promise<void>,
+        ) => {
           callOrder.push('transaction-start');
-          await cb({ delete: mockManagerDelete });
+          await cb({ delete: mockManagerDelete, query: enqueue });
         },
       );
 
