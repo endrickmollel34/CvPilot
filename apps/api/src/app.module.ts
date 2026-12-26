@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { databaseOptions } from './common/utils/database-options';
 import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -38,11 +39,10 @@ import { ContactModule } from './modules/contact/contact.module';
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
         type: 'postgres',
-        url: config.getOrThrow<string>('DATABASE_URL'),
+        ...databaseOptions(config.getOrThrow<string>('DATABASE_URL'), config.get('NODE_ENV')),
         autoLoadEntities: true,
         // Migrations run via CLI — never synchronize in production
         synchronize: false,
-        ssl: config.get('NODE_ENV') === 'production' ? { rejectUnauthorized: false } : false,
       }),
     }),
 

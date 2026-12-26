@@ -6,6 +6,7 @@ import { resolve } from 'path';
 config({ path: resolve(__dirname, '../.env') });
 
 import { DataSource } from 'typeorm';
+import { databaseOptions } from './common/utils/database-options';
 
 import { UserEntity } from './entities/user.entity';
 import { ProfileEntity } from './entities/profile.entity';
@@ -22,7 +23,7 @@ import { CheckoutAttemptEntity } from './entities/checkout-attempt.entity';
 
 export const AppDataSource = new DataSource({
   type: 'postgres',
-  url: process.env['DATABASE_URL'],
+  ...databaseOptions(process.env['DATABASE_URL'], process.env['NODE_ENV']),
   entities: [
     UserEntity,
     ProfileEntity,
@@ -39,5 +40,4 @@ export const AppDataSource = new DataSource({
   ],
   migrations: ['dist/migrations/*.js'],
   synchronize: false,
-  ssl: process.env['NODE_ENV'] === 'production' ? { rejectUnauthorized: false } : false,
 });
