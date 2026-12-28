@@ -3,7 +3,7 @@ import type { Job } from 'bullmq';
 
 import { TailoringService } from './tailoring.service';
 
-@Processor('cv-tailoring')
+@Processor('cv-tailoring', { drainDelay: 30 })
 export class TailoringProcessor extends WorkerHost {
   constructor(private readonly tailoringService: TailoringService) {
     super();

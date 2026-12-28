@@ -13,7 +13,7 @@ import * as Sentry from '@sentry/nestjs';
 
 import { CvEntity } from '../../entities/cv.entity';
 
-@Processor('cv-parsing')
+@Processor('cv-parsing', { drainDelay: 30 })
 @Injectable()
 export class ParsingService extends WorkerHost {
   private readonly logger = new Logger(ParsingService.name);

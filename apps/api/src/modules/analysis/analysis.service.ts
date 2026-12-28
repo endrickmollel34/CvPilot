@@ -30,7 +30,7 @@ import { groundSuggestions } from './recommendation-grounding.util';
 import { classifyAndVerifyKeywords, computeAtsScore } from './ats-keyword.util';
 import type { CreateAnalysisDto } from './dto/create-analysis.dto';
 
-@Processor('cv-analysis')
+@Processor('cv-analysis', { drainDelay: 30 })
 @Injectable()
 export class AnalysisService extends WorkerHost {
   private readonly logger = new Logger(AnalysisService.name);

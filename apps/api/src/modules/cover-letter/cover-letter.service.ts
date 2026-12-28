@@ -59,7 +59,7 @@ export interface CoverLetterJobData {
   tone: string;
 }
 
-@Processor('cover-letter')
+@Processor('cover-letter', { drainDelay: 30 })
 @Injectable()
 export class CoverLetterService extends WorkerHost {
   private readonly logger = new Logger(CoverLetterService.name);

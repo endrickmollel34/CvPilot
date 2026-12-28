@@ -248,17 +248,35 @@ export class UserService {
     }
     this.logger.log(`Account erasure: DB transaction committed for user ${user.id}`);
 
-    if (objectKeys.length) await this.cleanupFiles(user.id);
+    if (objectKeys.length) {
+      this.cleanupGeneration++;
+      this.nextSweep = 0;
+      await this.cleanupFiles(user.id);
+    }
   }
 
   private cleanupTimer?: ReturnType<typeof setInterval>;
   private draining = false;
+  private nextSweep = 0;
+  private cleanupGeneration = 0;
+
+  private async sweepStorage() {
+    const generation = this.cleanupGeneration;
+    try {
+      // Include leased and future retries. Only an empty queue can back off.
+      const pending = await this.dataSource.query('SELECT 1 FROM storage_deletions LIMIT 1');
+      if (pending.length) await this.cleanupFiles(null);
+      else if (generation === this.cleanupGeneration) this.nextSweep = Date.now() + 15 * 60_000;
+    } catch {
+      this.logger.error('Storage queue check failed. Retrying next minute.');
+    }
+  }
 
   onModuleInit() {
     this.cleanupTimer = setInterval(() => {
-      if (this.draining) return;
+      if (this.draining || Date.now() < this.nextSweep) return;
       this.draining = true;
-      void this.cleanupFiles(null).finally(() => {
+      void this.sweepStorage().finally(() => {
         this.draining = false;
       });
     }, 60_000);

@@ -100,6 +100,47 @@ describe('UserService — account erasure (deleteByClerkId)', () => {
     mockStripeProvider.cancelSubscription.mockResolvedValue(undefined);
   });
 
+  describe('idle storage polling', () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+      service.onModuleInit();
+    });
+    afterEach(() => {
+      service.onModuleDestroy();
+      jest.useRealTimers();
+    });
+
+    it('checks an empty queue four times per hour', async () => {
+      await jest.advanceTimersByTimeAsync(60 * 60_000);
+      expect(mockDataSource.query).toHaveBeenCalledTimes(4);
+    });
+
+    it('wakes for a new deletion and checks pending retries every minute', async () => {
+      await jest.advanceTimersByTimeAsync(60_000);
+      mockCvRepo.find.mockResolvedValue([
+        { id: 'cv-1', userId: MOCK_USER_A.id, r2ObjectKey: 'cvs/user-a-id/one.pdf' },
+      ]);
+      mockS3Send.mockRejectedValueOnce(new Error('offline'));
+      await service.deleteByClerkId('clerk-a');
+      expect(mockS3Send).toHaveBeenCalledTimes(1);
+      mockDataSource.query.mockResolvedValueOnce([
+        { object_key: 'cvs/user-a-id/one.pdf', owner_id: MOCK_USER_A.id, attempts: 1 },
+      ]);
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(mockS3Send).toHaveBeenCalledTimes(2);
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(mockDataSource.query).toHaveBeenLastCalledWith(
+        'SELECT 1 FROM storage_deletions LIMIT 1',
+      );
+    });
+
+    it('retries a failed queue check next minute', async () => {
+      mockDataSource.query.mockRejectedValueOnce(new Error('offline'));
+      await jest.advanceTimersByTimeAsync(120_000);
+      expect(mockDataSource.query).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it('removes only the authenticated Clerk identity before local erasure', async () => {
     await service.deleteByClerkId('clerk-a');
     expect(mockDeleteIdentity).toHaveBeenCalledWith('clerk-a');
