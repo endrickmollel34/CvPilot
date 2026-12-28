@@ -1,21 +1,19 @@
-import { Controller, Get, Logger, Res } from '@nestjs/common';
-import { SkipThrottle } from '@nestjs/throttler';
+import { Controller, Get, Header, Logger, Res } from '@nestjs/common';
+import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
 import type { Response } from 'express';
 
-// Public infrastructure endpoint — no ClerkGuard, no rate limiting (the
-// entire controller is exempt via @SkipThrottle since this is polled by the
-// deploy pipeline and uptime monitors, not end users). Uses @Res() to
-// control the response body/status precisely rather than going through
-// GlobalExceptionFilter, so the shape below is guaranteed exact regardless
-// of how error responses elsewhere in the app are formatted.
+type Sample = { db: boolean; redis: boolean; at: number };
+
+// Render polls frequently. Preserve the original observation time on cache hits.
 @Controller('health')
-@SkipThrottle()
 export class HealthController {
   private readonly logger = new Logger(HealthController.name);
+  private last?: Sample;
+  private pending?: Promise<Sample>;
 
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
@@ -23,15 +21,41 @@ export class HealthController {
   ) {}
 
   @Get()
+  @Header('Cache-Control', 'no-store')
+  @SkipThrottle()
   async check(@Res() res: Response): Promise<void> {
-    const [dbOk, redisOk] = await Promise.all([this.checkDb(), this.checkRedis()]);
+    const sample = this.last;
+    if (sample && Date.now() - sample.at < 600_000 && !this.pending) {
+      this.reply(res, sample);
+      return;
+    }
+    await this.ready(res);
+  }
+
+  @Get('ready')
+  @Header('Cache-Control', 'no-store')
+  @Throttle({ default: { limit: 6, ttl: 60_000 } })
+  async ready(@Res() res: Response): Promise<void> {
+    this.pending ??= Promise.all([this.checkDb(), this.checkRedis()])
+      .then(([db, redis]) => {
+        const sample = { db, redis, at: Date.now() };
+        this.last = db && redis ? sample : undefined;
+        return sample;
+      })
+      .finally(() => {
+        this.pending = undefined;
+      });
+    this.reply(res, await this.pending);
+  }
+
+  private reply(res: Response, { db: dbOk, redis: redisOk, at }: Sample) {
     const healthy = dbOk && redisOk;
 
     res.status(healthy ? 200 : 503).json({
       status: healthy ? 'ok' : 'error',
       db: dbOk ? 'ok' : 'error',
       redis: redisOk ? 'ok' : 'error',
-      timestamp: new Date().toISOString(),
+      timestamp: new Date(at).toISOString(),
     });
   }
 

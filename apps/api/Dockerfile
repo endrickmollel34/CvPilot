@@ -37,6 +37,11 @@ COPY --from=builder /app/apps/api/dist ./apps/api/dist
 COPY --from=builder /app/apps/api/package.json ./apps/api/package.json
 
 USER node
+# Compile the dependency graph once in the final image with the runtime Node
+# version and paths. Import modules only, without creating a Nest application.
+ENV NODE_COMPILE_CACHE=/home/node/cvpilot-compile-cache
+RUN node -e "require('./apps/api/dist/instrument');require('./apps/api/dist/app.module')" \
+    && test -d "$NODE_COMPILE_CACHE"
 EXPOSE 3001
 
 CMD ["node", "apps/api/dist/main.js"]

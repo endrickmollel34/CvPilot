@@ -37,6 +37,39 @@ describe('HealthController', () => {
     controller = module.get<HealthController>(HealthController);
   });
 
+  it('shares concurrent probes and expires successful samples after ten minutes', async () => {
+    jest.useFakeTimers();
+    try {
+      mockDataSource.query.mockResolvedValue([]);
+      mockPing.mockResolvedValue('PONG');
+      const res = mockResponse();
+      await Promise.all([controller.check(res), controller.check(mockResponse())]);
+      jest.advanceTimersByTime(599999);
+      await controller.check(res);
+      expect(res.json.mock.calls[1]).toEqual(res.json.mock.calls[0]);
+      expect(mockDataSource.query).toHaveBeenCalledTimes(1);
+      expect(mockPing).toHaveBeenCalledTimes(1);
+      jest.advanceTimersByTime(1);
+      await controller.check(res);
+      expect(mockDataSource.query).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('bypasses a cached success for readiness and immediately retries failures', async () => {
+    mockDataSource.query.mockResolvedValue([]);
+    mockPing.mockResolvedValue('PONG');
+    const res = mockResponse();
+    await controller.check(res);
+    mockDataSource.query.mockRejectedValueOnce(new Error('offline'));
+    await controller.ready(res);
+    expect(res.status).toHaveBeenLastCalledWith(503);
+    await controller.check(res);
+    expect(res.status).toHaveBeenLastCalledWith(200);
+    expect(mockDataSource.query).toHaveBeenCalledTimes(3);
+  });
+
   it('returns 200 with an all-ok body when both dependencies are healthy', async () => {
     mockDataSource.query.mockResolvedValue([{ '?column?': 1 }]);
     mockPing.mockResolvedValue('PONG');

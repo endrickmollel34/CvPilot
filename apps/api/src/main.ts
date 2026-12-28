@@ -55,7 +55,9 @@ async function bootstrap() {
 
   const port = process.env['PORT'] ?? 3001;
   await app.listen(port);
-  console.log(`API running on port ${port}`);
+  console.log(
+    `API running on port ${port} after ${Math.round(process.uptime() * 1000)} ms of Node uptime`,
+  );
 }
 
 bootstrap();
