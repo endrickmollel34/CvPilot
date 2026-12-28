@@ -5,8 +5,6 @@ import type { DataSource } from 'typeorm';
 import { InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
 import type { Response } from 'express';
-import { connect } from 'node:tls';
-import { setTimeout as delay } from 'node:timers/promises';
 
 // Public infrastructure endpoint — no ClerkGuard, no rate limiting (the
 // entire controller is exempt via @SkipThrottle since this is polled by the
@@ -24,82 +22,8 @@ export class HealthController {
     @InjectQueue('cv-analysis') private readonly queue: Queue,
   ) {}
 
-  private checks = 0;
-
-  onModuleInit() {
-    if (
-      process.env['RENDER_SERVICE_ID'] !== 'srv-dclaf8mgekts73cv1970' ||
-      Date.now() >= Date.parse('2026-12-28T16:00:00Z')
-    )
-      return;
-    void this.sample().catch(() => this.logger.warn('QA-IDLE sample unavailable'));
-  }
-
-  private async sample() {
-    await delay(20000);
-    const host = 'cvpilot-synthetic-qa-endrickmollel34-c887.h.aivencloud.com';
-    const timings = [];
-    for (let i = 0; i < 3; i++) {
-      timings.push(
-        await new Promise<string>((resolve) => {
-          const start = performance.now();
-          let tcp = 0;
-          const socket = connect(
-            { host, port: 21215, servername: host, rejectUnauthorized: true },
-            () => {
-              resolve(tcp + '/' + Math.round(performance.now() - start));
-              socket.destroy();
-            },
-          );
-          socket.once('connect', () => {
-            tcp = Math.round(performance.now() - start);
-          });
-          socket.once('error', () => resolve('failed'));
-          socket.setTimeout(5000, () => {
-            socket.destroy();
-            resolve('timeout');
-          });
-        }),
-      );
-    }
-    this.logger.log('QA-IDLE tcp/tls-ms ' + timings.join(','));
-    const redis = (await this.queue.backend.client) as unknown as { info(): Promise<string> };
-    const read = async () => {
-      const data = Object.fromEntries(
-        (await redis.info()).split('\r\n').map((line) => line.split(':')),
-      );
-      return {
-        commands: Number(data.total_commands_processed),
-        bytes: Number(data.total_net_input_bytes) + Number(data.total_net_output_bytes),
-        clients: Number(data.connected_clients),
-        memory: Number(data.used_memory),
-      };
-    };
-    const before = await read();
-    const checks = this.checks;
-    const cpu = process.cpuUsage();
-    const start = performance.now();
-    await delay(60000);
-    const after = await read();
-    const used = process.cpuUsage(cpu);
-    this.logger.log(
-      'QA-IDLE ' +
-        JSON.stringify({
-          ms: Math.round(performance.now() - start),
-          commands: after.commands - before.commands,
-          bytes: after.bytes - before.bytes,
-          clients: after.clients,
-          memory: after.memory,
-          cpuMs: Math.round((used.user + used.system) / 1000),
-          rss: process.memoryUsage().rss,
-          checks: this.checks - checks,
-        }),
-    );
-  }
-
   @Get()
   async check(@Res() res: Response): Promise<void> {
-    this.checks++;
     const [dbOk, redisOk] = await Promise.all([this.checkDb(), this.checkRedis()]);
     const healthy = dbOk && redisOk;
 
